@@ -3,7 +3,7 @@ import { store as localStore } from './store.js';
 import { alignWords, buildCues, setCueText, setCueTime, cueText, toSRT, retimeShots, PRESETS, DEFAULT_STYLE } from './captions.js';
 import { readAAF, readAudio, readScript, buildTimeline, wordCountCheck } from './importer.js';
 import { Renderer, drawMedia, mediaLayout, frameFor, SIZES, SHORT_BIG, loadVideo, loadImage } from './renderer.js';
-import { timeline, initOwn, renderOwn, placedRanges, placeStart, ownOf, movePlaced, roomAt, placeFiles, unplacedOwn } from './own.js';
+import { timeline, initOwn, renderOwn, placedRanges, placeStart, ownOf, movePlaced, roomAt, placeFiles, unplacedOwn, addHere } from './own.js';
 
 const $ = id => document.getElementById(id);
 const fmt = t => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = Math.floor(t % 60); return `${m}:${String(s).padStart(2, '0')}`; };
@@ -236,6 +236,33 @@ async function ensureCustomUrls() {
   }
 }
 
+// The words spoken between a and b: from the caption timings when there are some, otherwise
+// spread over the sentence's estimated time by length
+function spokenText(a, b) {
+  const words = project.captions && project.captions.words;
+  if (words && words.length) return words.filter(w => (w.s + w.e) / 2 >= a && (w.s + w.e) / 2 < b).map(w => w.w).join(' ');
+  const out = [];
+  for (const sen of project.sentences) {
+    if (sen.end <= a || sen.start >= b) continue;
+    const ws = sen.text.split(/\s+/).filter(Boolean);
+    const total = ws.reduce((n, w) => n + w.length + 1, 0) || 1;
+    let pos = 0;
+    for (const w of ws) {
+      const mid = sen.start + (sen.end - sen.start) * (pos + (w.length + 1) / 2) / total;
+      pos += w.length + 1;
+      if (mid >= a && mid < b) out.push(w);
+    }
+  }
+  return out.join(' ');
+}
+// "…" where a part starts or ends in the middle of a sentence
+function partText(a, b) {
+  const t = spokenText(a, b);
+  if (!t) return '';
+  const inMid = x => project.sentences.some(s => x > s.start + 0.15 && x < s.end - 0.15);
+  return (inMid(a) ? '… ' : '') + t + (inMid(b) ? ' …' : '');
+}
+
 function refreshTimeline() {
   tl = timeline(project);
   renderer.shots = tl;
@@ -256,13 +283,12 @@ async function renderShots() {
       const pl = project.placed.find(x => x.id === seg.place);
       const o = ownOf(project, pl.own);
       const covered = project.sentences.filter(x => x.end > seg.start + 0.05 && x.start < seg.end - 0.05);
-      const more = covered.slice(1).map(x => `<br><em class="cont">+</em> ${esc(x.text)}`).join('');
       const uses = o.type === 'video' ? ` · plays ${fmt(pl.from || 0)} to ${fmt((pl.from || 0) + (seg.end - seg.start))} of the clip` : '';
       return `<li class="shot own ${i === selectedShot ? 'selected' : ''}" data-i="${i}">
       <div class="shot-time mono">${fmt(seg.start)}</div>
       <div class="shot-media">${media}<span class="dot own"></span></div>
       <div class="shot-body">
-        <p>${covered.length ? esc(covered[0].text) : ''}${more}</p>
+        <p>${esc(partText(seg.start, seg.end) || (covered.length ? covered[0].text : ''))}</p>
         <div class="shot-meta"><span class="src">Your file: ${esc(o.name)} · ${o.type}</span><span class="edited">${(seg.end - seg.start).toFixed(1)}s on screen${uses}</span></div>
       </div>
       <div class="shot-actions">
@@ -270,6 +296,7 @@ async function renderShots() {
         <button class="btn small ghost" data-act="pprev" title="Move to the previous sentence">◀</button>
         <button class="btn small ghost" data-act="pnext" title="Move to the next sentence">▶</button>
         <button class="btn small ghost" data-act="pdel" title="Take it out of the script (the file stays in your list)">Remove</button>
+        <button class="btn small ghost" data-act="add" title="Add more of your photos or videos to this spot: they share its time">+ Add</button>
         <button class="btn small ghost" data-act="play">▶ From here</button>
       </div>
     </li>`;
@@ -283,18 +310,18 @@ async function renderShots() {
     if (ed.frames && ed.frames[aspectOf()]) edited.push('framed');
     const why = sen && sen.pick && sen.pick.why && c && c.auto ? `<span class="why">${esc(sen.pick.why)}</span>` : '';
     const src = c ? `<span class="src">${c.custom ? 'Your file' : esc(c.source)} · ${c.type}</span>` : '';
-    const cont = shot.part > 0 || seg.start > shot.start + 0.01;
     return `<li class="shot ${kind} ${i === selectedShot ? 'selected' : ''}" data-i="${i}">
       <div class="shot-time mono">${fmt(seg.start)}</div>
       <div class="shot-media">${media}<span class="dot ${kind}"></span></div>
       <div class="shot-body">
-        <p>${cont ? '<em class="cont">continued</em> ' : ''}${esc(sen ? sen.text : '')}${shot.through ? (() => { const i0 = project.sentences.indexOf(sen), i1 = project.sentences.findIndex(x => x.id === shot.through); return i1 > i0 ? project.sentences.slice(i0 + 1, i1 + 1).map(x => `<br><em class="cont">joined +</em> ${esc(x.text)}`).join('') : ''; })() : ''}</p>
+        <p>${esc(partText(seg.start, seg.end) || (sen ? sen.text : ''))}</p>
         <div class="shot-meta">${src}${edited.length ? `<span class="edited">${edited.join(', ')}</span>` : ''}${why}</div>
       </div>
       <div class="shot-actions">
         <button class="btn small" data-act="swap">Swap</button>
         ${c ? '<button class="btn small ghost" data-act="edit">Adjust</button>' : ''}
         ${seg.base < project.shots.length - 1 ? '<button class="btn small ghost" data-act="join" title="Join with the next shot: this clip keeps playing through it">Join ↓</button>' : ''}
+        <button class="btn small ghost" data-act="add" title="Put one or more of your photos or videos here: they share this spot's time">+ Add</button>
         <button class="btn small ghost" data-act="play">▶ From here</button>
       </div>
     </li>`;
@@ -310,6 +337,7 @@ $('shotList').addEventListener('click', async e => {
   const act = e.target.dataset.act;
   selectShot(i);
   if (act === 'play') return playFrom(seg.start);
+  if (act === 'add') { addHereSeg = seg; $('addHereInput').value = ''; return $('addHereInput').click(); }
   if (seg.place) {
     if (act === 'ptrim') return openPlaceEditor(seg.place);
     if (act === 'pprev' || act === 'pnext' || act === 'pdel') {
@@ -328,6 +356,21 @@ $('shotList').addEventListener('click', async e => {
     if (act === 'edit') return openEditor(seg.base);
   }
   if (!renderer.running) renderer.showFrame(seg.start + 0.01).catch(() => {});
+});
+
+// "+ Add": pick photos or videos for one spot
+let addHereSeg = null;
+const addHereInput = Object.assign(document.createElement('input'), { type: 'file', multiple: true, id: 'addHereInput', hidden: true, accept: 'image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm' });
+document.body.appendChild(addHereInput);
+addHereInput.addEventListener('change', async () => {
+  const files = [...addHereInput.files];
+  if (!files.length || !addHereSeg) return;
+  renderer.stop();
+  const n = await addHere(files, addHereSeg);
+  await save();
+  await ownChanged(true);
+  goTo(addHereSeg.start);
+  if (!n) alert('Nothing was added.');
 });
 
 // After your files changed: redraw the list (and the shots if they moved)
@@ -950,7 +993,7 @@ async function openEditor(i) {
   $('cutBox').classList.remove('hidden');
   $('cutSplit').classList.remove('hidden');
   updateCutLabels();
-  $('trimPlay').classList.remove('hidden');
+  $('edPlay').classList.remove('hidden');
   ed.len = shot.end - shot.start;
   trimMode(false);
   ed.start = (shot.edit && shot.edit.start) || 0;
@@ -1033,8 +1076,9 @@ function updateTrimLabel() {
 
 function stopEditorPlay() {
   ed.playing = false;
+  if (edVoice) { try { edVoice.stop(); } catch (e) { /* done */ } edVoice = null; }
   if (ed.el && ed.el.tagName === 'VIDEO') { ed.el.pause(); ed.el.currentTime = ed.start; }
-  $('trimPlay').textContent = '▶ Play this shot';
+  $('edPlay').textContent = '▶ Play this shot';
 }
 
 $('trimRange').addEventListener('input', () => {
@@ -1086,7 +1130,7 @@ async function openPlaceEditor(plId) {
       $('trimRange').max = Math.max(0, d - 0.5).toFixed(1);
       $('trimRange').value = ed.start;
       v.currentTime = ed.start;
-      $('trimPlay').classList.remove('hidden');
+      $('edPlay').classList.remove('hidden');
       $('trimBox').classList.remove('hidden');
       updateTrimLabel();
     } else {
@@ -1103,13 +1147,25 @@ async function openPlaceEditor(plId) {
 }
 const whyNotLoadingOwn = 'Chrome could not open this file. If it keeps happening, convert it to an MP4 (H.264) or a JPG and add it again.';
 
-$('trimPlay').addEventListener('click', () => {
+// Plays the chosen part of the clip together with your narration for this shot
+let edVoice = null;
+$('edPlay').addEventListener('click', async () => {
   if (!ed.el || ed.el.tagName !== 'VIDEO') return;
   if (ed.playing) return stopEditorPlay();
   ed.el.currentTime = ed.start;
-  ed.el.play().catch(() => {});
+  ed.el.muted = true;
   ed.playing = true;
-  $('trimPlay').textContent = '■ Stop';
+  $('edPlay').textContent = '■ Stop';
+  ed.el.play().catch(e => { stopEditorPlay(); $('editStatus').textContent = 'Could not play the clip: ' + e.message; });
+  try {
+    const buf = await renderer.ensureAudio();
+    if (!ed.playing) return;
+    if (renderer.actx.state === 'suspended') await renderer.actx.resume();
+    edVoice = renderer.actx.createBufferSource();
+    edVoice.buffer = buf;
+    edVoice.connect(renderer.actx.destination);
+    edVoice.start(0, Math.max(0, ed.cs || 0), ed.len);
+  } catch (e) { /* the picture still plays */ }
 });
 
 function updateFrameControls() {

@@ -171,7 +171,8 @@ export function initOwn(helpers) {
 
 async function addFiles(files) {
   const p = X.project();
-  if (!p || !files.length) return;
+  const out = [];
+  if (!p || !files.length) return out;
   const status = $('ownStatus');
   p.own = p.own || [];
   let added = 0;
@@ -199,11 +200,35 @@ async function addFiles(files) {
       name: f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim(),
       dur: video ? info.d || 0 : 0, w: info.w || 0, h: info.h || 0,
     });
+    out.push(p.own[p.own.length - 1]);
     added++;
   }
   status.textContent = added ? `Added ${added}. Give each one a clear name. "Find footage automatically" places them for you (or click "Place them in the script").` : '';
   await X.save();
   X.changed(false);
+  return out;
+}
+
+// "+ Add" on a shot: the new files share that spot's time one after another (on one of your own
+// files, it keeps the first share and the new ones follow)
+export async function addHere(files, seg) {
+  const p = X.project();
+  const added = await addFiles(files);
+  if (!added.length) return 0;
+  let cur = seg.start;
+  const parts = added.length + (seg.place ? 1 : 0);
+  const share = (seg.end - seg.start) / parts;
+  if (seg.place) {
+    const pl = p.placed.find(x => x.id === seg.place);
+    if (pl) pl.len = share;
+    cur += share;
+  }
+  for (const o of added) {
+    const sen = sentenceAt(p, cur + 0.01);
+    (p.placed = p.placed || []).push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), own: o.id, sid: sen.id, off: Math.max(0, cur - sen.start), from: 0, len: share });
+    cur += share;
+  }
+  return added.length;
 }
 
 function imageSize(f) {
