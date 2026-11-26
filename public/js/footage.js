@@ -180,10 +180,11 @@ function renderMeta() {
   const n = t => cur.files.filter(f => f.type === t).length;
   const hours = cur.files.reduce((x, f) => x + (f.duration || 0), 0);
   const done = cur.files.filter(f => f.status === 'done').length;
+  const counted = cur.files.filter(f => f.status !== 'split').length;
   const li = document.querySelector(`#caseList li[data-id="${cur.id}"] span`);
   if (li) li.textContent = `${cur.files.length} files`;
   $('caseMeta').textContent = `${n('video')} videos · ${n('audio')} audio · ${n('photo')} photos · ${n('document')} documents` +
-    (hours ? ` · ${fmtH(hours)} of footage` : '') + ` · ${done} of ${cur.files.length} analyzed`;
+    (hours ? ` · ${fmtH(hours)} of footage` : '') + ` · ${done} of ${counted} analyzed`;
 }
 
 // ---------- local footage access ----------
@@ -403,9 +404,14 @@ function putWithProgress(url, blob, onProgress) {
 
 async function uploadBlob(k, blob, onProgress) {
   if (blob.size <= SINGLE_PUT_MAX) {
-    const { url } = await api('cloud/file-url', { key: k, method: 'PUT' });
-    await putWithProgress(url, blob, n => onProgress && onProgress(n / blob.size));
-    return;
+    // a dropped connection gets two more tries
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const { url } = await api('cloud/file-url', { key: k, method: 'PUT' });
+        await putWithProgress(url, blob, n => onProgress && onProgress(n / blob.size));
+        return;
+      } catch (e) { if (attempt >= 2 || stopFlag) throw e; await sleep(2000 * (attempt + 1)); }
+    }
   }
   // Big files go up in 50 MB parts, three at a time
   const { uploadId } = await api('cloud/multipart/start', { key: k });
@@ -459,6 +465,8 @@ const STATUS = {
   describing: 'AI is looking',
   converting: 'Converting format',
   reading_doc: 'AI is reading',
+  splitting: 'Splitting the PDF into parts',
+  split: 'Too big for the AI in one piece: split into the parts below',
   done: 'Analyzed',
   error: 'Problem',
 };
@@ -471,7 +479,7 @@ async function renderFiles() {
     const th = f.thumbKey && urlCache.get(f.thumbKey);
     const icon = th ? `<img class="ftthumb" src="${esc(th)}" alt="" loading="lazy">` : `<div class="fticon">${f.type}</div>`;
     const len = f.duration ? fmtH(f.duration) + ' · ' : '';
-    const busy = !['new', 'done', 'error'].includes(f.status);
+    const busy = !['new', 'done', 'error', 'split'].includes(f.status);
     const lv = live.get(f.id);
     const st = `<div class="st ${f.status === 'done' ? 'done' : f.status === 'error' ? 'error' : busy ? 'busy' : ''}">${esc(STATUS[f.status] || f.status)}${f.status === 'error' && f.error ? ': ' + esc(f.error) : ''}</div>` +
       (busy && lv ? `<div class="mini-bar"><div style="width:${Math.round((lv.frac || 0) * 100)}%"></div></div>` : '') +
@@ -741,7 +749,8 @@ async function ensureCopies(f) {
       await uploadBlob(key(f, 'a'), blob, fr => { live.set(f.id, { frac: fr }); renderSoon(); });
       f.audioKey = key(f, 'a');
     } else if (f.type === 'document') {
-      if (file.size > 45 * 1024 * 1024) throw new Error('This PDF is over 45 MB. Split it into smaller PDFs (for example with ilovepdf.com) and add the parts.');
+      // Gemini takes PDFs up to 50 MB: a bigger one is split into parts by pages, here on the computer
+      if (file.size > PDF_MAX) { await splitPdf(f, file); return; }
       setStatus(f, 'uploading', 0);
       await uploadBlob(key(f, 'x'), file, fr => { live.set(f.id, { frac: fr }); renderSoon(); });
       f.docKey = key(f, 'x');
@@ -754,6 +763,77 @@ async function ensureCopies(f) {
     }
     await save();
   });
+}
+
+// ---------- big PDFs: split into parts by pages ----------
+const PDF_MAX = 45 * 1024 * 1024;
+function loadPdfLib() {
+  if (window.PDFLib) return Promise.resolve(window.PDFLib);
+  return new Promise((ok, bad) => {
+    const s = document.createElement('script');
+    s.src = '/vendor/pdf-lib.js';
+    s.onload = () => ok(window.PDFLib);
+    s.onerror = () => bad(new Error('The PDF splitter could not load. Check the connection and try again.'));
+    document.head.appendChild(s);
+  });
+}
+
+async function splitPdf(f, file) {
+  // parts left over from an earlier try that stopped half way are made again
+  cur.files = cur.files.filter(x => x.partOf !== f.id || x.analysis);
+  if (cur.files.some(x => x.partOf === f.id)) {
+    // the parts were all made before (some already analyzed): carry on with them
+    f.splitInto = cur.files.filter(x => x.partOf === f.id).map(x => x.id);
+    if (f.splitInto.length === (f.splitParts || 0)) { setStatus(f, 'split'); return; }
+    cur.files = cur.files.filter(x => x.partOf !== f.id);
+  }
+  setStatus(f, 'splitting', 0);
+  const { PDFDocument } = await loadPdfLib();
+  let src;
+  try { src = await PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true }); }
+  catch (e) { throw new Error('This PDF is over 45 MB and could not be opened to split it (' + e.message + '). Split it with ilovepdf.com and add the parts.'); }
+  const pages = src.getPageCount();
+  const build = async (a, b) => {
+    const d = await PDFDocument.create();
+    const copied = await d.copyPages(src, Array.from({ length: b - a }, (_, i) => a + i));
+    copied.forEach(pg => d.addPage(pg));
+    return new Blob([await d.save({ useObjectStreams: true })], { type: 'application/pdf' });
+  };
+  // equal page ranges aimed at ~35 MB each (and at most 900 pages); a part that still comes out
+  // too big is halved again
+  const ranges = [];
+  const n = Math.max(Math.ceil(file.size / (35 * 1024 * 1024)), Math.ceil(pages / 900));
+  for (let i = 0; i < n; i++) ranges.push([Math.floor(pages * i / n), Math.floor(pages * (i + 1) / n)]);
+  const parts = [];
+  while (ranges.length) {
+    if (stopFlag) throw new Error('Stopped');
+    const [a, b] = ranges.shift();
+    if (b <= a) continue;
+    const blob = await build(a, b);
+    live.set(f.id, { frac: Math.min(0.95, (parts.length + 1) / (parts.length + ranges.length + 1)) }); renderSoon();
+    if (blob.size > PDF_MAX && b - a > 1) { const m = Math.floor((a + b) / 2); ranges.unshift([a, m], [m, b]); continue; }
+    if (blob.size > PDF_MAX) throw new Error(`Page ${a + 1} alone is over 45 MB, so this PDF can't be split small enough for the AI.`);
+    parts.push({ blob, a, b });
+  }
+  const base = f.name.replace(/\.pdf$/i, '');
+  const made = [];
+  for (const [i, pt] of parts.entries()) {
+    const part = {
+      id: newId(), name: `${base} (part ${i + 1} of ${parts.length}, pages ${pt.a + 1}-${pt.b}).pdf`, path: null, handleKey: null,
+      size: pt.blob.size, lastModified: f.lastModified, type: 'document', status: 'uploading', partOf: f.id,
+    };
+    cur.files.splice(cur.files.indexOf(f) + 1 + i, 0, part);
+    renderSoon();
+    await uploadBlob(key(part, 'x'), pt.blob, fr => { live.set(part.id, { frac: fr }); renderSoon(); });
+    part.docKey = key(part, 'x');
+    part.status = 'new';
+    made.push(part);
+  }
+  f.splitInto = made.map(x => x.id);
+  f.splitParts = made.length;
+  f.error = null;
+  setStatus(f, 'split');
+  await save();
 }
 
 async function ensureTranscript(f) {
@@ -913,6 +993,11 @@ async function ensureAnalysis(f) {
 async function processFile(f) {
   try {
     await ensureCopies(f);
+    // a big PDF that was just split: its parts are analyzed in its place
+    if (f.status === 'split') {
+      for (const id of f.splitInto || []) { const part = cur.files.find(x => x.id === id); if (part && part.status !== 'done' && !stopFlag) await processFile(part); }
+      return;
+    }
     if (f.type === 'photo') { setStatus(f, 'describing'); return; } // photos are described together
     await ensureTranscript(f);
     await ensureAnalysis(f);
@@ -955,7 +1040,7 @@ async function analyzeAll() {
     const h = await getHandle(f.handleKey);
     if (h && (await h.queryPermission({ mode: 'read' }).catch(() => 'denied')) !== 'granted') await h.requestPermission({ mode: 'read' }).catch(() => {});
   }
-  const todo = cur.files.filter(f => f.status !== 'done' || (f.type === 'photo' && !f.photo));
+  const todo = cur.files.filter(f => (f.status !== 'done' && f.status !== 'split') || (f.type === 'photo' && !f.photo));
   if (!todo.length) return alert('Every file is already analyzed. Open the Research tab to build the case document.');
   if (ownContextLength(cur) < 150 && confirm('The Case context is almost empty.\n\nThe AI does much better (and you avoid paying to redo files) when it knows who is who, which file is whose, the real dates and the outcome.\n\nClick OK to fill in the Case context first (recommended), or Cancel to analyze anyway.')) {
     document.querySelector('#caseTabs .tab[data-tab="context"]').click();
@@ -969,7 +1054,7 @@ async function analyzeAll() {
   $('analyzeAll').disabled = true;
   const total = todo.length;
   const tick = () => {
-    const done = todo.filter(f => f.status === 'done' || f.status === 'error').length;
+    const done = todo.filter(f => f.status === 'done' || f.status === 'error' || f.status === 'split').length;
     progress(true, done / total, `${done} of ${total} files · you can use other tabs meanwhile`);
     document.title = `${Math.round(done / total * 100)}% · Analyzing · Case Lab`;
   };

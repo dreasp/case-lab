@@ -35,6 +35,8 @@ app.get('/vendor/mammoth.js', (req, res) =>
   res.sendFile(path.join(__dirname, 'node_modules/mammoth/mammoth.browser.min.js')));
 app.get('/vendor/mp4box.js', (req, res) =>
   res.sendFile(path.join(__dirname, 'node_modules/mp4box/dist/mp4box.all.min.js')));
+app.get('/vendor/pdf-lib.js', (req, res) =>
+  res.sendFile(path.join(__dirname, 'node_modules/pdf-lib/dist/pdf-lib.min.js')));
 app.get('/vendor/mp4-muxer.js', (req, res) =>
   res.sendFile(path.join(__dirname, 'node_modules/mp4-muxer/build/mp4-muxer.js')));
 // In-browser converter for formats Chrome can't play (WMV, AVI, MPG...); cached by the browser
