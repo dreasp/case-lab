@@ -7,6 +7,7 @@ import { alignWords, buildCues, DEFAULT_STYLE } from './captions.js';
 import { mediaUrl, mediaBlob, migrate, slots } from './media.js';
 import { linesBetween, linesHtml, applyLineEdit } from './lines.js';
 import { getWords, timeLines, DEFAULT_MUTE, muteMatcher, maskWord, swearsIn } from './words.js';
+import { privateIn } from './lines.js';
 
 let X = null;
 const $ = id => document.getElementById(id);
@@ -354,7 +355,10 @@ async function captionCues(plan, mode, aspect, isSwear = null) {
       utt.forEach((u, ui) => {
         const words = [];
         for (const x of timed[ui]) {
-          if (x.s >= sg.from - 0.05 && x.e <= sg.from + sg.dur + 0.3) words.push({ w: isSwear && isSwear(x.w) ? maskWord(x.w) : x.w, p: 0, s: sg.t0 + (x.s - sg.from), e: sg.t0 + Math.min(sg.dur, x.e - sg.from) });
+          if (x.s >= sg.from - 0.05 && x.e <= sg.from + sg.dur + 0.3) {
+            const hide = privateIn(f, x.s + 0.05, x.e - 0.05).length > 0;
+            words.push({ w: hide ? '█'.repeat(Math.max(3, Math.min(8, x.w.length))) : isSwear && isSwear(x.w) ? maskWord(x.w) : x.w, p: 0, s: sg.t0 + (x.s - sg.from), e: sg.t0 + Math.min(sg.dur, x.e - sg.from) });
+          }
         }
         if (!words.length) return;
         const who = names[u.sp] || 'Speaker ' + u.sp;
@@ -445,8 +449,9 @@ async function planSwears(c, plan, isSwear) {
     for (const s of sg.sound) {
       const f = s.file;
       if (!f || !f.transcript) { per.push([]); continue; }
-      const words = await getWords(c, f);
-      const found = swearsIn(words, f.transcript.utterances, s.from, s.from + sg.dur, isSwear);
+      const found = isSwear ? swearsIn(await getWords(c, f), f.transcript.utterances, s.from, s.from + sg.dur, isSwear) : [];
+      // private information you silenced in "Edit lines" (always, even with swear words switched off)
+      for (const r of privateIn(f, s.from, s.from + sg.dur)) found.push({ s: r.s, e: r.e, w: '[private]' });
       per.push(found.map(x => ({ a: Math.max(0, x.s - s.from), b: Math.min(sg.dur, x.e - s.from), w: x.w, at: sg.t0 + Math.max(0, x.s - s.from), file: f, under: sg.kind !== 'clip' })).filter(r => r.b > r.a));
     }
     out.push(per);
@@ -464,10 +469,11 @@ async function checkSwears() {
   const all = (await planSwears(c, plan, muteMatcher(muteList()))).flat(2).sort((a, b) => a.at - b.at);
   if (!all.length) { box.innerHTML = '<div class="story-note">No words from your list were found in the footage that is used.</div>'; return; }
   const counts = {};
-  all.forEach(x => { const k = maskWord(x.w.toLowerCase().replace(/[^a-z']/g, '')); counts[k] = (counts[k] || 0) + 1; });
+  const shown = x => x.w === '[private]' ? 'private information' : maskWord(x.w);
+  all.forEach(x => { const k = x.w === '[private]' ? 'private information' : maskWord(x.w.toLowerCase().replace(/[^a-z']/g, '')); counts[k] = (counts[k] || 0) + 1; });
   box.innerHTML = `<div class="story-note"><strong>${all.length} word${all.length > 1 ? 's' : ''} will be ${$('finMuteHow').value === 'bleep' ? 'bleeped' : 'silenced'}</strong> (${Object.entries(counts).map(([w, n]) => `${X.esc(w)} ×${n}`).join(', ')}).
     ${$('finMute').checked ? '' : '<br><strong>"Silence swear words" is switched off</strong>, so right now they would be heard.'}
-    <ul class="mute-found">${all.map(x => `<li><span class="mono">${X.fmtH(x.at)}</span> ${X.esc(maskWord(x.w))} <span class="muted">· ${X.esc(label(x.file))}${x.under ? ' (quietly, under your narration)' : ''}</span></li>`).join('')}</ul>
+    <ul class="mute-found">${all.map(x => `<li><span class="mono">${X.fmtH(x.at)}</span> ${X.esc(shown(x))} <span class="muted">· ${X.esc(label(x.file))}${x.under ? ' (quietly, under your narration)' : ''}</span></li>`).join('')}</ul>
     <span class="muted small-text">If one is missed, it was probably transcribed as a different word: fix it with "Edit lines" on the Story tab and it will be caught. To silence other words too, add them to your list.</span></div>`;
 }
 
@@ -614,7 +620,7 @@ async function exportVideo() {
 
     // 3) The job for the background engine
     const where = (f, t) => locate.get(f.id)(t);
-    const mutes = opts.mute !== false ? await planSwears(c, plan, muteMatcher(muteList())) : null;
+    const mutes = await planSwears(c, plan, opts.mute !== false ? muteMatcher(muteList()) : null);
     const withMute = (si, list) => list.map((x, k) => (mutes && mutes[si][k] && mutes[si][k].length && x.sid && !String(x.sid).startsWith('own:') ? { ...x, mute: mutes[si][k].map(r => [r.a, r.b]) } : x));
     const segs = plan.segs.map((sg, si) => {
       if (sg.pic && sg.pic.own) {
@@ -766,7 +772,7 @@ async function previewFinal() {
   let nurl = '';
   if (narrParts(c).length) { try { nurl = await narrSrc(); } catch (e) { return alert(e.message); } }
   $('fpStage').classList.toggle('tall', tall);
-  const mutes = isSwear ? await planSwears(c, plan, isSwear) : null;
+  const mutes = await planSwears(c, plan, isSwear);
   const logo = opts.wm !== false ? await getLogo() : null;
   $('fpWm').classList.toggle('hidden', !logo);
   if (logo) $('fpWm').src = logoUrl;
@@ -1083,7 +1089,7 @@ async function onFixEdit(e) {
   // captions (and swear words) follow the edit right away
   const caps = await captionCues(PV.plan, PV.capMode, '16:9', PV.isSwear);
   PV.cues = caps ? caps.cues : [];
-  if (PV.isSwear) PV.mutes = await planSwears(X.cur(), PV.plan, PV.isSwear);
+  PV.mutes = await planSwears(X.cur(), PV.plan, PV.isSwear);
   renderFix();
 }
 
@@ -1107,7 +1113,7 @@ export function wireFinalPreview() {
     openFix(w.f, w.at);
   });
   $('fpLines').addEventListener('change', onFixEdit);
-  $('fpLines').addEventListener('click', e => { if (e.target.closest('[data-tl="split"], [data-tl="del"]')) onFixEdit(e); });
+  $('fpLines').addEventListener('click', e => { if (e.target.closest('[data-tl="split"], [data-tl="del"], [data-tl="priv"], [data-tl="unpriv"]')) onFixEdit(e); });
   $('finPreview').addEventListener('click', previewFinal);
   $('fpClose').addEventListener('click', () => $('finDialog').close());
   $('finDialog').addEventListener('close', closePreview);

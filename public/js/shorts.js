@@ -238,7 +238,7 @@ function wire() {
     renderShorts();
   }, true);
   $('shortsList').addEventListener('click', async e => {
-    if (e.target.closest('[data-tl="split"], [data-tl="del"]')) {
+    if (e.target.closest('[data-tl="split"], [data-tl="del"], [data-tl="priv"], [data-tl="unpriv"]')) {
       const f = X.fileById(e.target.closest('[data-lines-for]').dataset.linesFor);
       if (f && await applyLineEdit(e, f)) renderShorts();
       return;

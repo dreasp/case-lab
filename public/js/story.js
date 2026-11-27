@@ -404,7 +404,7 @@ function wireList() {
     if (cb) { if (cb.open) openCards.add(cb.dataset.cardbox); else openCards.delete(cb.dataset.cardbox); }
   }, true);
   list.addEventListener('click', async e => {
-    if (e.target.closest('[data-tl="split"], [data-tl="del"]')) { await onLineEdit(e); return; }
+    if (e.target.closest('[data-tl="split"], [data-tl="del"], [data-tl="priv"], [data-tl="unpriv"]')) { await onLineEdit(e); return; }
     const mb = e.target.closest('[data-media]');
     if (mb) {
       const s = story(X.cur()).segments[+mb.closest('.seg').dataset.i];

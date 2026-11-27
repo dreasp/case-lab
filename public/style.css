@@ -547,3 +547,4 @@ input[type=range] { padding: 0; accent-color: var(--gold); }
 .sp-posts{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
 .sp-st.posted,.sp-st.drafted{color:#7fd18b}.sp-st.failed,.sp-err{color:#f07a6b}.sp-st.scheduled,.sp-st.scheduled-remote{color:var(--gold,#d4a84b)}
 .seg-ai { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.tl-priv { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; color: #f0a46b; margin-top: 2px; }
