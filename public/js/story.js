@@ -101,6 +101,7 @@ export function initStory(helpers) {
   $('storyTarget').addEventListener('change', async () => { const c = X.cur(); if (!c) return; story(c).targetMin = +$('storyTarget').value || 30; await X.save(); });
   $('storyStyle').addEventListener('change', async () => { const c = X.cur(); if (!c) return; story(c).style = $('storyStyle').value; await X.save(); });
   $('storyAddNarr').addEventListener('click', () => addSeg({ type: 'narration', text: '' }));
+  $('storyRewriteAll').addEventListener('click', rewriteAll);
   $('storyAddClip').addEventListener('change', e => {
     const [fid, a, b] = e.target.value.split('|');
     e.target.value = '';
@@ -183,7 +184,7 @@ export function renderStory() {
   $('storyStyle').value = st.style || '';
   $('storyTrans').value = st.trans || 'none';
   $('storyBuild').textContent = st.segments.length ? 'Rebuild story' : 'Build story';
-  ['storyPlay', 'storyScript', 'storyCopy'].forEach(id => { $(id).disabled = !st.segments.length; });
+  ['storyPlay', 'storyScript', 'storyCopy', 'storyRewriteAll'].forEach(id => { $(id).disabled = !st.segments.length || rewritingAll; });
   $('storyAdd').classList.toggle('hidden', !st.segments.length);
   const info = [];
   if (!st.segments.length) info.push(`<div class="story-note muted">${c.master ? 'Click "Build story" and the AI puts together a rough cut: footage clips in story order, with your narration parts drafted in between. Then reorder, trim, rewrite or delete anything here.' : 'First build the case research (Research tab). The story is built from it.'}</div>`);
@@ -293,22 +294,50 @@ function clipInfo(s) {
   const lines = f ? linesBetween(f, s.start, s.end).map(({ u }) => `${names[u.sp] || 'Speaker ' + u.sp}: ${u.text}`).join('\n') : '';
   return { label: s.label || '', file: f ? label(f) : '', start: s.start, end: s.end, lines };
 }
-async function rewriteSetup(i) {
+// the rest of the narration, so a rewrite doesn't repeat facts told elsewhere
+const toldElsewhere = (segs, s) => segs.filter(x => x.type === 'narration' && x !== s && (x.text || '').trim()).map(x => x.text.trim()).join('\n\n');
+
+async function rewriteSetup(i, quiet) {
   const c = X.cur();
   const segs = story(c).segments;
   const s = segs[i];
   const after = segs.slice(i + 1).find(x => x.type === 'clip');
-  if (!after) return alert('There is no clip after this narration part, so there is nothing for it to set up.');
+  if (!after) { if (!quiet) alert('There is no clip after this narration part, so there is nothing for it to set up.'); return false; }
   const before = segs.slice(0, i).reverse().find(x => x.type === 'clip');
   busySetup.add(s.id); renderStory();
   try {
-    const r = await X.api('case/narr-setup', { title: c.title, context: X.contextText(c), text: s.text || '', before: clipInfo(before), after: clipInfo(after) });
+    const r = await X.api('case/narr-setup', { title: c.title, context: X.contextText(c), text: s.text || '', before: clipInfo(before), after: clipInfo(after), told: toldElsewhere(segs, s) });
     s.prevText = s.text || '';
     s.text = r.text;
     await X.save();
     X.refreshUsage();
-  } catch (e) { alert('The rewrite failed: ' + e.message); }
+    return true;
+  } catch (e) { if (!quiet) alert('The rewrite failed: ' + e.message); else throw e; return false; }
   finally { busySetup.delete(s.id); renderStory(); }
+}
+
+// Every narration part that comes before a clip, in order (each one knows what the others now say)
+let rewritingAll = false;
+async function rewriteAll() {
+  const segs = story(X.cur()).segments;
+  const todo = segs.map((s, i) => ({ s, i })).filter(({ s, i }) => s.type === 'narration' && segs.slice(i + 1).some(x => x.type === 'clip'));
+  if (!todo.length) return alert('There are no narration parts before a clip.');
+  if (!confirm(`Rewrite ${todo.length} narration parts?\n\nEach one will set up the clip after it and bring in facts from the case context (motive, background, what investigators found) that aren't told elsewhere. The outcome, perspective and sign-off at the end are left as they are.\n\nAI cost: about ${Math.max(1, Math.round(todo.length * 0.2))} cent(s). Each part keeps an "Undo rewrite" button.`)) return;
+  rewritingAll = true;
+  const btn = $('storyRewriteAll');
+  let done = 0, failed = 0;
+  try {
+    for (const { s } of todo) {
+      btn.textContent = `Rewriting ${done + 1} of ${todo.length}…`;
+      const i = story(X.cur()).segments.indexOf(s);
+      try { if (await rewriteSetup(i, true)) done++; } catch (e) { failed++; }
+    }
+  } finally {
+    rewritingAll = false;
+    btn.textContent = 'Rewrite all narration';
+    renderStory();
+  }
+  alert(`Rewrote ${done} narration part(s).${failed ? ` ${failed} failed: click "Rewrite to set up the next clip" on those to try again.` : ''} Read them through before recording; "Undo rewrite" on any part brings back the old text.`);
 }
 
 // ---------- fixing who said what (edits the file's transcript, so captions everywhere use it) ----------

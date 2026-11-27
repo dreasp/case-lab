@@ -379,6 +379,10 @@ const STORY_STYLE = `NARRATION STYLE (the channel's own standards):
 - NARRATION LOOKS FORWARD, NEVER BACK. A narration part plays BEFORE the clip it belongs to and prepares the viewer for it: who they are about to see and hear, where and when it happens, what led up to it, and what to pay attention to. It never summarizes or explains a clip the viewer has just watched, and it never gives away what is said in the coming clip (let the footage deliver it).
   Bad (recaps the clip just shown): "Derek told detectives he had been asleep the whole night."
   Good (sets up the next clip): "At 4:46 that morning, detectives sat down with Derek for the first time. Listen to how he describes the hours before the call." 
+- THE NARRATION CARRIES THE STORY. The footage shows what happened on camera; the narration gives the viewer what the camera can't: what led up to this moment, who these people are to each other, what investigators and prosecutors later found, and the facts that answer the viewer's questions (what happened, why, was it planned or sudden, what was going on in the family). Take these facts from the CASE CONTEXT and the research, attribute them ("according to prosecutors", "his defense team said"), and never invent any.
+- Spread those facts through the whole video, each one placed right before the clip where it helps most (for example: searches or messages found on a phone before the interview where the suspect is asked about that night; a diagnosis before a relative is asked about his mental health). Do not save them all for the end.
+- Where a clip's speech is muted, redacted or missing (the moments or summary say so, or there is little or no speech), the narration before it explains what is known about that part from the case context, because the viewer can't hear it.
+- Every narration part has substance: 2 to 6 full sentences with at least one real fact (a time, a name, a detail, a finding). Never write one-line transitions like "Once inside, the situation quickly became clear" or "The detectives then shifted their questions". If there is nothing real to add before a clip, leave its setup empty and let the clips play back to back.
 - Use the creator's notes (OUTCOME especially) and the ONLINE RESEARCH in the case context for background: who the victim was, how the case ended (charges, plea or verdict, sentence, dates). Only state facts found there or in the footage, and prefer the creator's notes when they disagree.
 - Remember the victim as a person somewhere in the video, using only what the case context says about them.
 - Near the end, tell viewers how the case ended, using the outcome from the case context.
@@ -427,13 +431,15 @@ Build the rough cut.
 - After that, tell the story in the order it happened, following the story beats. Several clips in a row without narration are fine when the footage speaks for itself.
 - Clips: usually 20 seconds to 3 minutes. Pick whole exchanges: start a little before the first line and end after the last line, so nobody is cut off mid-sentence. Use the moment times above; you may widen a clip to include the lines around a moment.
 - Skip waiting, silence, repeats and small talk. Leave out anything marked SENSITIVE unless the story truly needs it, and never anything showing a child's body or injuries.
-- Narration parts: 2 to 6 sentences each (about 15 to 45 seconds read aloud). The first one can be longer (up to about 90 seconds).
+- Narration parts: 2 to 6 sentences each (about 15 to 45 seconds read aloud). The first one can be longer (up to about 90 seconds). About 20 to 30 narration parts for a 30-minute video is plenty: fewer parts with real substance beat many empty ones.
+- Before writing, list in "facts" every important fact in the CASE CONTEXT that the footage doesn't show (background, motive, warning signs, evidence found later, what relatives said), and for each one the clip it will be told before. Then make sure each of them is actually told in that setup.
 - Put the narration that introduces a clip in that clip's "setup" field: it is recorded and played right BEFORE that clip. Most clips after the cold open get a setup; clips that simply continue the same scene can leave it empty.
 - Use a separate { "type": "narration" } part only where no clip follows it directly: the case outcome near the end, the psychological perspective if asked for, and the closing sign-off.
 - Write every time as a string like "1:02:03" or "4:05", copied in the same style as above. Never as a number of seconds.
 
 Return JSON:
 {
+  "facts": [ { "fact": a fact from the case context, "before": the label of the clip it is told before } ],
   "title_ideas": [ 3 YouTube title ideas, factual and respectful ],
   "segments": [
     { "type": "clip", "file": file id, "start": "h:mm:ss", "end": "h:mm:ss", "label": short label for the editor, "why": one sentence on why this clip is here, "setup": the narration recorded right before this clip, setting it up (or "" for none) },
@@ -466,7 +472,7 @@ Return JSON:
 // ---------- Story: rewrite one narration part so it sets up the clip that follows ----------
 router.post('/case/narr-setup', async (req, res) => {
   try {
-    const { title, context, text, before, after } = req.body || {};
+    const { title, context, text, before, after, told } = req.body || {};
     if (!after) return res.status(400).json({ error: 'There is no clip after this narration part.' });
     const clipText = c => c ? `${c.label || ''} (from "${c.file || ''}", ${fmtT(c.start || 0)} to ${fmtT(c.end || 0)})
 What is said in it:
@@ -487,10 +493,14 @@ ${clipText(before)}
 THE CLIP THAT PLAYS RIGHT AFTER THIS NARRATION:
 ${clipText(after)}
 
+THE REST OF THE NARRATION, ALREADY IN THE VIDEO (do not repeat facts told here):
+"""${String(told || '').slice(0, 12000)}"""
+
 THE CREATOR'S CURRENT NARRATION FOR THIS SPOT:
 """${String(text || '').slice(0, 3000)}"""
 
-Rewrite this narration part so it sets up the clip that plays right after it: who we are about to see and hear, where and when, what led up to it, and what to listen or watch for. Keep the facts, names and dates from the current narration and the case context; drop anything that only recaps the clip just watched. Do not give away what is said in the coming clip. Keep about the same length (2 to 6 sentences), full flowing sentences, no em dashes.
+Rewrite this narration part so it sets up the clip that plays right after it: who we are about to see and hear, where and when, what led up to it, and what to listen or watch for. Keep the facts, names and dates from the current narration; drop anything that only recaps the clip just watched. Do not give away what is said in the coming clip.
+Give it substance: bring in one or two facts from the CASE CONTEXT that the footage doesn't show and that help the viewer understand this moment (background, motive, warning signs, what investigators or prosecutors later found), attributed ("according to prosecutors"), as long as they are not already told elsewhere in the narration. If the coming clip's speech is muted or missing, say what is known about that part from the case context. Never invent facts. 2 to 5 full flowing sentences, no em dashes.
 
 Return JSON: { "text": "the new narration" }`;
     const out = await generateJSON([{ text: prompt }], { temperature: 0.4 });
