@@ -267,6 +267,10 @@ function narrCard(s, i, n) {
       ${transPick(s, i)}
       <div class="seg-num">Narration ${n} · <span class="mono" data-est>${X.fmtH(narrSecs(s.text))}</span></div>
       <textarea rows="${Math.min(8, Math.max(2, Math.ceil((s.text || '').length / 110)))}" data-field="text" placeholder="Write what you will say here">${X.esc(s.text || '')}</textarea>
+      <div class="seg-ai">
+        <button class="btn ghost small" data-act="setup" type="button" title="Gemini rewrites this part so it prepares the viewer for the clip that comes next, instead of recapping the one before (well under 1 cent)">${busySetup.has(s.id) ? 'Rewriting…' : 'Rewrite to set up the next clip'}</button>
+        ${s.prevText != null ? '<button class="btn ghost small" data-act="undoSetup" type="button">Undo rewrite</button>' : ''}
+      </div>
       ${visuals(s, 'Shown one after another while you speak; photos slowly zoom. Without any, the footage leading up to the next clip is shown.')}
       ${narrFaceBtn(s)}
       ${infoCard(s)}
@@ -278,6 +282,33 @@ function narrCard(s, i, n) {
       <button class="btn ghost" data-act="del" type="button" title="Delete">✕</button>
     </div>
   </li>`;
+}
+
+// ---------- narration that sets up the next clip ----------
+const busySetup = new Set();
+function clipInfo(s) {
+  if (!s) return null;
+  const f = X.fileById(s.file);
+  const names = f ? X.speakerMap(f) : {};
+  const lines = f ? linesBetween(f, s.start, s.end).map(({ u }) => `${names[u.sp] || 'Speaker ' + u.sp}: ${u.text}`).join('\n') : '';
+  return { label: s.label || '', file: f ? label(f) : '', start: s.start, end: s.end, lines };
+}
+async function rewriteSetup(i) {
+  const c = X.cur();
+  const segs = story(c).segments;
+  const s = segs[i];
+  const after = segs.slice(i + 1).find(x => x.type === 'clip');
+  if (!after) return alert('There is no clip after this narration part, so there is nothing for it to set up.');
+  const before = segs.slice(0, i).reverse().find(x => x.type === 'clip');
+  busySetup.add(s.id); renderStory();
+  try {
+    const r = await X.api('case/narr-setup', { title: c.title, context: X.contextText(c), text: s.text || '', before: clipInfo(before), after: clipInfo(after) });
+    s.prevText = s.text || '';
+    s.text = r.text;
+    await X.save();
+    X.refreshUsage();
+  } catch (e) { alert('The rewrite failed: ' + e.message); }
+  finally { busySetup.delete(s.id); renderStory(); }
 }
 
 // ---------- fixing who said what (edits the file's transcript, so captions everywhere use it) ----------
@@ -402,6 +433,8 @@ function wireList() {
     const s = segs[i];
     const act = b.dataset.act;
     if (act === 'play') return preview(i);
+    if (act === 'setup') return rewriteSetup(i);
+    if (act === 'undoSetup') { s.text = s.prevText; delete s.prevText; await X.save(); return renderStory(); }
     if (act === 'faces') {
       if (s.type === 'clip') { const f = X.fileById(s.file); if (f) openFaces(f, s.start, s.end); return; }
       const u = narrFootage(s);

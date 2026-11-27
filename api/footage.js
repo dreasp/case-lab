@@ -376,7 +376,9 @@ const STORY_STYLE = `NARRATION STYLE (the channel's own standards):
 - Factually precise: only say what the files or the case context support. Say "police say", "according to" or "alleged" where something is not proven; only call someone guilty if the case context says they were convicted or pleaded guilty.
 - Written to be read aloud: full, flowing sentences, not fragments. Plain, warm, serious tone.
 - Never use em dashes. Use commas or full stops instead.
-- Each narration part sets up the next clip: who we are about to see, where, and why it matters. Don't retell what the viewer is about to watch.
+- NARRATION LOOKS FORWARD, NEVER BACK. A narration part plays BEFORE the clip it belongs to and prepares the viewer for it: who they are about to see and hear, where and when it happens, what led up to it, and what to pay attention to. It never summarizes or explains a clip the viewer has just watched, and it never gives away what is said in the coming clip (let the footage deliver it).
+  Bad (recaps the clip just shown): "Derek told detectives he had been asleep the whole night."
+  Good (sets up the next clip): "At 4:46 that morning, detectives sat down with Derek for the first time. Listen to how he describes the hours before the call." 
 - Use the creator's notes (OUTCOME especially) and the ONLINE RESEARCH in the case context for background: who the victim was, how the case ended (charges, plea or verdict, sentence, dates). Only state facts found there or in the footage, and prefer the creator's notes when they disagree.
 - Remember the victim as a person somewhere in the video, using only what the case context says about them.
 - Near the end, tell viewers how the case ended, using the outcome from the case context.
@@ -426,14 +428,16 @@ Build the rough cut.
 - Clips: usually 20 seconds to 3 minutes. Pick whole exchanges: start a little before the first line and end after the last line, so nobody is cut off mid-sentence. Use the moment times above; you may widen a clip to include the lines around a moment.
 - Skip waiting, silence, repeats and small talk. Leave out anything marked SENSITIVE unless the story truly needs it, and never anything showing a child's body or injuries.
 - Narration parts: 2 to 6 sentences each (about 15 to 45 seconds read aloud). The first one can be longer (up to about 90 seconds).
+- Put the narration that introduces a clip in that clip's "setup" field: it is recorded and played right BEFORE that clip. Most clips after the cold open get a setup; clips that simply continue the same scene can leave it empty.
+- Use a separate { "type": "narration" } part only where no clip follows it directly: the case outcome near the end, the psychological perspective if asked for, and the closing sign-off.
 - Write every time as a string like "1:02:03" or "4:05", copied in the same style as above. Never as a number of seconds.
 
 Return JSON:
 {
   "title_ideas": [ 3 YouTube title ideas, factual and respectful ],
   "segments": [
-    { "type": "clip", "file": file id, "start": "h:mm:ss", "end": "h:mm:ss", "label": short label for the editor, "why": one sentence on why this clip is here },
-    { "type": "narration", "text": the narration to record }
+    { "type": "clip", "file": file id, "start": "h:mm:ss", "end": "h:mm:ss", "label": short label for the editor, "why": one sentence on why this clip is here, "setup": the narration recorded right before this clip, setting it up (or "" for none) },
+    { "type": "narration", "text": narration with no clip right after it (outcome, perspective, sign-off) }
   ],
   "notes": [ things the creator should check or decide before recording ]
 }`;
@@ -450,9 +454,49 @@ Return JSON:
       const dur = f.duration || end;
       start = Math.max(0, Math.min(start, dur)); end = Math.max(0, Math.min(end, dur));
       if (end - start < 3) continue;
+      // the setup is recorded right before its clip
+      const setup = String(sgm.setup || '').replace(/\s*[—–]\s*/g, ', ').trim();
+      if (setup) segments.push({ type: 'narration', text: setup });
       segments.push({ type: 'clip', file: f.id, start, end, label: String(sgm.label || ''), why: String(sgm.why || '') });
     }
     res.json({ result: { title_ideas: (out && out.title_ideas) || [], notes: (out && out.notes) || [], segments } });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ---------- Story: rewrite one narration part so it sets up the clip that follows ----------
+router.post('/case/narr-setup', async (req, res) => {
+  try {
+    const { title, context, text, before, after } = req.body || {};
+    if (!after) return res.status(400).json({ error: 'There is no clip after this narration part.' });
+    const clipText = c => c ? `${c.label || ''} (from "${c.file || ''}", ${fmtT(c.start || 0)} to ${fmtT(c.end || 0)})
+What is said in it:
+${String(c.lines || '(no speech)').slice(0, 4000)}` : '(none)';
+    const prompt = `${STYLE}
+
+You edit the narration of a long-form true crime YouTube video built from real footage, for the channel "Crime and Psyche".
+
+CASE: ${title || ''}
+CASE CONTEXT (written by the creator, trust it):
+"""${String(context || '').slice(0, 16000)}"""
+
+${STORY_STYLE}
+
+THE CLIP THE VIEWER HAS JUST WATCHED (for continuity only; do not summarize it):
+${clipText(before)}
+
+THE CLIP THAT PLAYS RIGHT AFTER THIS NARRATION:
+${clipText(after)}
+
+THE CREATOR'S CURRENT NARRATION FOR THIS SPOT:
+"""${String(text || '').slice(0, 3000)}"""
+
+Rewrite this narration part so it sets up the clip that plays right after it: who we are about to see and hear, where and when, what led up to it, and what to listen or watch for. Keep the facts, names and dates from the current narration and the case context; drop anything that only recaps the clip just watched. Do not give away what is said in the coming clip. Keep about the same length (2 to 6 sentences), full flowing sentences, no em dashes.
+
+Return JSON: { "text": "the new narration" }`;
+    const out = await generateJSON([{ text: prompt }], { temperature: 0.4 });
+    const t = String((out && out.text) || '').replace(/\s*[—–]\s*/g, ', ').trim();
+    if (!t) return res.status(500).json({ error: 'Nothing came back. Try again in a moment.' });
+    res.json({ text: t });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
