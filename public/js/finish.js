@@ -354,7 +354,15 @@ async function captionCues(plan, mode, aspect, isSwear = null) {
       const timed = timeLines(utt, timing); // all lines matched together, in order
       utt.forEach((u, ui) => {
         const words = [];
-        for (const x of timed[ui]) {
+        // a line translated to English: the English words spread over the time the line is spoken
+        let src = timed[ui];
+        if (u.tr) {
+          const ws = u.tr.split(/\s+/).filter(Boolean);
+          const total = ws.reduce((n, w) => n + w.length + 1, 0) || 1;
+          let pos = 0;
+          src = ws.map(w => { const s0 = u.s + (u.e - u.s) * pos / total; pos += w.length + 1; return { w, s: s0, e: u.s + (u.e - u.s) * pos / total }; });
+        }
+        for (const x of src) {
           if (x.s >= sg.from - 0.05 && x.e <= sg.from + sg.dur + 0.3) {
             const hide = privateIn(f, x.s + 0.05, x.e - 0.05).length > 0;
             words.push({ w: hide ? '█'.repeat(Math.max(3, Math.min(8, x.w.length))) : isSwear && isSwear(x.w) ? maskWord(x.w) : x.w, p: 0, s: sg.t0 + (x.s - sg.from), e: sg.t0 + Math.min(sg.dur, x.e - sg.from) });
@@ -1113,7 +1121,7 @@ export function wireFinalPreview() {
     openFix(w.f, w.at);
   });
   $('fpLines').addEventListener('change', onFixEdit);
-  $('fpLines').addEventListener('click', e => { if (e.target.closest('[data-tl="split"], [data-tl="del"], [data-tl="priv"], [data-tl="unpriv"]')) onFixEdit(e); });
+  $('fpLines').addEventListener('click', e => { if (e.target.closest('[data-tl="split"], [data-tl="del"], [data-tl="priv"], [data-tl="unpriv"], [data-tl="translate"], [data-tl="untr"]')) onFixEdit(e); });
   $('finPreview').addEventListener('click', previewFinal);
   $('fpClose').addEventListener('click', () => $('finDialog').close());
   $('finDialog').addEventListener('close', closePreview);

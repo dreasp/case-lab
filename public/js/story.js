@@ -3,7 +3,7 @@
 
 import { addFiles, casePhotoItem, stripHtml, fillThumbs, migrate, openTrim } from './media.js';
 import { partLength, footageRanges } from './finish.js';
-import { linesBetween, linesHtml, applyLineEdit } from './lines.js';
+import { linesBetween, linesHtml, applyLineEdit, looksForeign } from './lines.js';
 import { getWords } from './words.js';
 import { evenVolume } from './even-volume.js';
 import { openFaces, blurredIn } from './faces.js';
@@ -378,7 +378,7 @@ function clipCard(s, i, k) {
         ${f && f.transcript ? '&nbsp; <button class="btn ghost" data-act="sentence" type="button" title="Moves the start and end so the clip begins and ends on whole sentences">Finish the sentence</button>' : ''}
       </div>
       ${editLines.has(s.id) ? `<div class="tl-edit">${lineEditor(f, s)}</div>` : `<div class="seg-lines">${clipLines(f, s)}</div>`}
-      ${f && f.transcript ? `<button class="btn ghost small tl-toggle" data-act="lines" type="button">${editLines.has(s.id) ? 'Done editing lines' : 'Edit lines (who said what)'}</button>` : ''} ${faceBtn(f, s.start, s.end)}
+      ${f && f.transcript ? `<button class="btn ghost small tl-toggle" data-act="lines" type="button">${editLines.has(s.id) ? 'Done editing lines' : 'Edit lines (who said what)'}</button>` : ''}${f && f.transcript && !editLines.has(s.id) && linesBetween(f, s.start, s.end).some(({ u }) => !u.tr && looksForeign(f, u.text)) ? ' <span class="small-text tl-foreign">Not in English: open "Edit lines" to translate the captions</span>' : ''} ${faceBtn(f, s.start, s.end)}
       ${visuals(s, f && f.type === 'audio' ? 'Shown one after another while the recording plays; photos slowly zoom. Without any, a title card is shown.' : 'These replace the footage picture during this clip (its sound stays), one after another.')}
     </div>
     <div class="seg-side">
@@ -433,7 +433,7 @@ function wireList() {
     if (cb) { if (cb.open) openCards.add(cb.dataset.cardbox); else openCards.delete(cb.dataset.cardbox); }
   }, true);
   list.addEventListener('click', async e => {
-    if (e.target.closest('[data-tl="split"], [data-tl="del"], [data-tl="priv"], [data-tl="unpriv"]')) { await onLineEdit(e); return; }
+    if (e.target.closest('[data-tl="split"], [data-tl="del"], [data-tl="priv"], [data-tl="unpriv"], [data-tl="translate"], [data-tl="untr"]')) { await onLineEdit(e); return; }
     const mb = e.target.closest('[data-media]');
     if (mb) {
       const s = story(X.cur()).segments[+mb.closest('.seg').dataset.i];

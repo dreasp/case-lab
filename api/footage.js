@@ -510,6 +510,34 @@ Return JSON: { "text": "the new narration" }`;
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ---------- Captions: English translations of lines spoken in another language ----------
+router.post('/case/translate', async (req, res) => {
+  try {
+    const { title, context, lines } = req.body || {};
+    const list = (lines || []).slice(0, 400);
+    if (!list.length) return res.status(400).json({ error: 'No lines sent.' });
+    const prompt = `You translate the captions of real police footage (bodycam, interviews) for an English-speaking YouTube audience.
+
+CASE: ${title || ''}
+CASE CONTEXT (names and places, for correct spelling):
+"""${String(context || '').slice(0, 6000)}"""
+
+Below are the transcript lines of one clip, in order (line number, speaker, text). Some lines may be in Spanish or another language, others in English.
+For every line that is NOT in English, write a natural English translation for on-screen captions: faithful to what was said, plain spoken English, same meaning and tone, no added explanations. Keep names, addresses and numbers as they are. Leave English lines out.
+
+LINES:
+${list.map(l => `${l.i} | ${String(l.who || '').slice(0, 40)} | ${String(l.text || '').slice(0, 1200)}`).join('\n')}
+
+Return JSON: { "translations": [ { "i": line number, "lang": the language it was in (for example "Spanish"), "en": the English translation } ] }`;
+    const out = await generateJSON([{ text: prompt }], { temperature: 0.2 });
+    const ids = new Set(list.map(l => String(l.i)));
+    const translations = ((out && out.translations) || [])
+      .filter(t => t && ids.has(String(t.i)) && String(t.en || '').trim())
+      .map(t => ({ i: Number(t.i), lang: String(t.lang || '').slice(0, 30), en: String(t.en).replace(/\s*[—–]\s*/g, ', ').trim() }));
+    res.json({ translations });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // ---------- Shorts: a short intro to record for each Short ----------
 router.post('/case/short-intros', async (req, res) => {
   try {

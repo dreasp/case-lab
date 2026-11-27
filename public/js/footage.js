@@ -1255,7 +1255,7 @@ function renderViewerList() {
 
 // ---------- wiring ----------
 function wire() {
-  initLines({ cur: () => cur, save, esc, fmtH, speakerMap });
+  initLines({ cur: () => cur, save, esc, fmtH, speakerMap, api, contextText, refreshUsage });
   initWords({ api, putFile: (k, b) => store.putFile(k, b), getFile: k => store.getFile(k) });
   initMedia({ esc, fileById, getLocalFile, signedUrls, putFile: (k, b) => store.putFile(k, b), putFileSafe: (k, b) => store.putFileSafe(k, b), getFile: k => store.getFile(k) });
   initShorts({ cur: () => cur, save, esc, fmtH, fileById, blurredIn, openFaces, openShort, api, contextText, speakerMap, refreshUsage });

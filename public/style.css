@@ -548,3 +548,8 @@ input[type=range] { padding: 0; accent-color: var(--gold); }
 .sp-st.posted,.sp-st.drafted{color:#7fd18b}.sp-st.failed,.sp-err{color:#f07a6b}.sp-st.scheduled,.sp-st.scheduled-remote{color:var(--gold,#d4a84b)}
 .seg-ai { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .tl-priv { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; color: #f0a46b; margin-top: 2px; }
+.tl-trbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 6px 0 8px; }
+.tl-foreign { color: #f0a46b; }
+.tl-tr { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; margin: 2px 0 4px; }
+.tl-tr textarea { font-size: 13px; padding: 6px 8px; border-color: #4a6fa5; }
+@media (max-width: 800px) { .tl-tr { grid-template-columns: 1fr; } }
