@@ -850,7 +850,12 @@ async function ensureTranscript(f) {
     await sleep(4000);
     const r = await api(`case/transcribe/${f.aai.id}?kt=${f.aai.kt || 0}`);
     if (r.status === 'completed') { f.transcript = { utterances: r.utterances, language: r.language }; break; }
-    if (r.status === 'error') { f.aai = null; throw new Error('Transcription failed: ' + r.error); }
+    if (r.status === 'error') {
+      f.aai = null;
+      // a clip with nobody talking (doorbell camera, silent CCTV): no transcript, the AI still watches it
+      if (/no spoken audio|no audio|does not appear to contain audio|language_detection/i.test(r.error || '')) { f.transcript = { utterances: [], language: null, silent: true }; break; }
+      throw new Error('Transcription failed: ' + r.error);
+    }
     if (Date.now() - t0 > 90 * 60 * 1000) throw new Error('Transcription is taking too long; try again later.');
   }
   await save();
