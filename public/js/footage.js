@@ -1190,6 +1190,25 @@ function speakerMap(f) {
   return out;
 }
 
+// Renames a speaker everywhere in the case: every file where someone has the same name gets the
+// new one (captions, transcripts, lines). Returns how many files changed.
+function renameSpeaker(f, letter, name) {
+  const old = (speakerMap(f)[letter] || '').trim().toLowerCase();
+  let n = 0;
+  for (const file of cur.files) {
+    const names = speakerMap(file);
+    let changed = false;
+    for (const [k, v] of Object.entries(names)) {
+      if ((file === f && k === letter) || (old && String(v).trim().toLowerCase() === old)) {
+        file.speakerNames = { ...(file.speakerNames || {}), [k]: name };
+        changed = true;
+      }
+    }
+    if (changed) n++;
+  }
+  return n;
+}
+
 async function openViewer(f, t = 0) {
   vf = f;
   const video = $('fvVideo'), img = $('fvImage');
@@ -1255,7 +1274,7 @@ function renderViewerList() {
 
 // ---------- wiring ----------
 function wire() {
-  initLines({ cur: () => cur, save, esc, fmtH, speakerMap, api, contextText, refreshUsage });
+  initLines({ cur: () => cur, save, esc, fmtH, speakerMap, renameSpeaker, api, contextText, refreshUsage });
   initWords({ api, putFile: (k, b) => store.putFile(k, b), getFile: k => store.getFile(k) });
   initMedia({ esc, fileById, getLocalFile, signedUrls, putFile: (k, b) => store.putFile(k, b), putFileSafe: (k, b) => store.putFileSafe(k, b), getFile: k => store.getFile(k) });
   initShorts({ cur: () => cur, save, esc, fmtH, fileById, blurredIn, openFaces, openShort, api, contextText, speakerMap, refreshUsage });
@@ -1459,9 +1478,9 @@ function wire() {
     const s = e.target.closest('.spk');
     if (!s || !vf) return;
     const names = speakerMap(vf);
-    const name = prompt('Who is this speaker?', names[s.dataset.sp] || '');
+    const name = prompt('Who is this speaker? (changes this name in every file of the case)', names[s.dataset.sp] || '');
     if (name === null) return;
-    vf.speakerNames = { ...(vf.speakerNames || {}), [s.dataset.sp]: name.trim() || ('Speaker ' + s.dataset.sp) };
+    renameSpeaker(vf, s.dataset.sp, name.trim() || ('Speaker ' + s.dataset.sp));
     await save();
     renderViewerList();
   });

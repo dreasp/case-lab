@@ -51,7 +51,7 @@ export const linesBetween = (f, a, b) => utts(f).map((u, i) => ({ u, i })).filte
 export function linesHtml(f, rows, focusAt = null) {
   const names = X.speakerMap(f);
   const letters = [...new Set([...utts(f).map(u => u.sp), ...Object.keys(f.speakerNames || {})])];
-  const opts = sp => letters.map(l => `<option value="${X.esc(l)}" ${l === sp ? 'selected' : ''}>${X.esc(names[l] || 'Speaker ' + l)}</option>`).join('') + '<option value="__new">+ Someone else…</option>';
+  const opts = sp => letters.map(l => `<option value="${X.esc(l)}" ${l === sp ? 'selected' : ''}>${X.esc(names[l] || 'Speaker ' + l)}</option>`).join('') + '<option value="__new">+ Someone else…</option><option value="__rename">✎ Rename this speaker…</option>';
   if (!rows.length) return '<span class="muted">No speech here.</span>';
   const foreign = rows.some(({ u }) => looksForeign(f, u.text) && !u.tr);
   return `<div class="tl-help muted small-text">Fix who is speaking and what they say. To give part of a line to someone else: click in the text where they start talking, click "Split here", then pick the speaker for the new line. Changes apply to this file everywhere (captions, transcript).</div>
@@ -77,6 +77,15 @@ export async function applyLineEdit(e, f) {
   if (!u) return false;
   const act = el.dataset.tl;
   if (e.type === 'change' && act === 'sp') {
+    if (el.value === '__rename') {
+      el.value = u.sp;
+      const now = X.speakerMap(f)[u.sp] || 'Speaker ' + u.sp;
+      const name = (prompt(`New name for "${now}"?\n\nIt changes everywhere: every line, every file of this case where "${now}" appears, and the captions. (For example "Irina" instead of "Irina Garcia".)`, now) || '').trim();
+      if (!name || name === now) return false;
+      X.renameSpeaker(f, u.sp, name);
+      await X.save();
+      return true;
+    }
     if (el.value === '__new') {
       const name = (prompt('Who is speaking? (for example "911 Operator" or "Witness 3")') || '').trim();
       if (!name) { el.value = u.sp; return false; }
