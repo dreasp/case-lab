@@ -410,6 +410,8 @@ function clipCard(s, i, k) {
     <div class="seg-side">
       <button class="btn ghost" data-act="play" type="button" title="Preview from here">▶</button>
       <button class="btn ghost" data-act="view" type="button" title="Open the full file at this point">Open</button>
+      <button class="btn ghost" data-act="splitclip" type="button" title="Cut this clip in two at its middle: then set where the first one ends and the second one starts, to leave out the middle">Split</button>
+      <button class="btn ghost" data-act="dupclip" type="button" title="Make a copy of this clip right below it">Copy</button>
       <button class="btn ghost" data-act="up" type="button" title="Move up">↑</button>
       <button class="btn ghost" data-act="down" type="button" title="Move down">↓</button>
       <button class="btn ghost" data-act="del" type="button" title="Delete">✕</button>
@@ -505,6 +507,21 @@ function wireList() {
     }
     if (act === 'lines') { if (editLines.has(s.id)) editLines.delete(s.id); else editLines.add(s.id); renderStory(); return; }
     if (act === 'view') { const f = X.fileById(s.file); if (f) X.openViewer(f, s.start); return; }
+    if (act === 'splitclip' || act === 'dupclip') {
+      // a copy right below (same settings); Split also cuts the time in two at the middle
+      const copy = { ...JSON.parse(JSON.stringify(s)), id: newId() };
+      if (act === 'splitclip') {
+        if (s.end - s.start < 4) return alert('This clip is too short to split.');
+        const mid = Math.round((s.start + s.end) / 2);
+        s.end = mid; copy.start = mid;
+        delete copy.trans; // the second half follows straight on
+      }
+      segs.splice(i + 1, 0, copy);
+      await X.save();
+      renderStory();
+      if (act === 'splitclip') alert('Split in two. Now set the End of the first clip and the Start of the second one to leave out the part in the middle you don\'t want.');
+      return;
+    }
     if (act === 'up' && i > 0) [segs[i - 1], segs[i]] = [segs[i], segs[i - 1]];
     else if (act === 'down' && i < segs.length - 1) [segs[i + 1], segs[i]] = [segs[i], segs[i + 1]];
     else if (act === 'del') { if (s.type === 'narration' && (s.text || '').trim() && !confirm('Delete this narration part?')) return; segs.splice(i, 1); }
