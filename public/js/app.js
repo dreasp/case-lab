@@ -3,6 +3,7 @@ import { store as localStore } from './store.js';
 import { alignWords, buildCues, setCueText, setCueTime, cueText, toSRT, retimeShots, PRESETS, DEFAULT_STYLE } from './captions.js';
 import { readAAF, readAudio, readScript, buildTimeline, wordCountCheck } from './importer.js';
 import { Renderer, drawMedia, mediaLayout, frameFor, SIZES, SHORT_BIG, loadVideo, loadImage } from './renderer.js';
+import { makeHistory, undoKeys, toast } from './undo.js';
 import { timeline, initOwn, renderOwn, placedRanges, placeStart, ownOf, movePlaced, roomAt, placeFiles, unplacedOwn, addHere } from './own.js';
 
 const $ = id => document.getElementById(id);
@@ -109,7 +110,30 @@ async function save() {
   if (!project) return;
   project.updated = Date.now();
   await store.saveProject(project);
+  history.saved();
 }
+
+// ---------- undo / redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y) ----------
+const history = makeHistory({ get: () => project });
+function undoStep(back) {
+  if ($('mode-broll').classList.contains('hidden') || !project || $('projectPanel').classList.contains('hidden')) return false;
+  if (['editDialog', 'swapDialog'].some(id => $(id) && $(id).open)) return false;
+  if (!history.step(back)) { toast(back ? 'Nothing to undo' : 'Nothing to redo'); return; }
+  toast(back ? 'Undone' : 'Redone');
+  (async () => {
+    project.updated = Date.now();
+    await store.saveProject(project);
+    renderer.stop();
+    refreshTimeline();
+    applyAspect();
+    renderHeader();
+    await renderShots();
+    renderOwn();
+    renderCaptions();
+    if (tl.some(s => s.choice)) renderer.showFrame(tl[selectedShot] ? tl[selectedShot].start || 0 : 0).catch(() => {});
+  })().catch(e => console.error(e));
+}
+undoKeys(undoStep);
 
 // ---------- import ----------
 let audioFile = null, scriptFile = null;
@@ -172,6 +196,7 @@ async function openProject(id) {
   const p = await store.getProject(id);
   if (!p) return showImport();
   project = p;
+  history.reset();
   $('projectPanel').classList.add('hidden');
   $('importPanel').classList.add('hidden');
   audioBlob = await store.getFile(id + ':audio');

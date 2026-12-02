@@ -10,7 +10,8 @@ import { initStory, renderStory } from './story.js';
 import { initFinish, renderFinish, footageRanges, resetFinish } from './finish.js';
 import { initShorts, renderShorts, refreshSocial } from './shorts.js';
 import { initMedia } from './media.js';
-import { initFaces, openFaces, blurredIn } from './faces.js';
+import { initFaces, openFaces, blurredIn, refreshFaces } from './faces.js';
+import { makeHistory, undoKeys, toast } from './undo.js';
 import { initWords } from './words.js';
 import { initLines } from './lines.js';
 
@@ -95,6 +96,30 @@ async function save() {
   if (!cur) return;
   cur.updated = Date.now();
   await store.saveProject(cur);
+  history.saved();
+}
+
+// ---------- undo / redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y) ----------
+const history = makeHistory({ get: () => cur, paused: () => running });
+const BUSY_DIALOGS = ['trimDialog', 'storyDialog', 'finDialog', 'swapDialog'];
+function undoStep(back) {
+  if ($('mode-footage').classList.contains('hidden') || !cur || $('casePanel').classList.contains('hidden')) return false;
+  if (BUSY_DIALOGS.some(id => $(id) && $(id).open)) return false;
+  if (running) { toast('Undo is paused while the analysis runs'); return; }
+  if (!history.step(back)) { toast(back ? 'Nothing to undo' : 'Nothing to redo'); return; }
+  toast(back ? 'Undone' : 'Redone');
+  afterUndo().catch(e => console.error(e));
+}
+async function afterUndo() {
+  cur.updated = Date.now();
+  await store.saveProject(cur);
+  const tab = (document.querySelector('#caseTabs .tab.active') || {}).dataset || {};
+  if (shortTarget && !(cur.shorts || []).includes(shortTarget)) leaveShort();
+  await renderCase();
+  if (tab.tab === 'shorts') renderShorts();
+  if (tab.tab === 'final') renderFinish();
+  if ($('fileDialog').open && vf) renderViewerList();
+  if ($('faceDialog').open) refreshFaces();
 }
 
 // ---------- Shorts in the Final video tab ----------
@@ -157,6 +182,7 @@ async function openCase(id) {
   if (!c) return showNew();
   cur = c;
   cur.files = cur.files || [];
+  history.reset();
   renderCase();
   refreshCases();
 }
@@ -1274,6 +1300,7 @@ function renderViewerList() {
 
 // ---------- wiring ----------
 function wire() {
+  undoKeys(undoStep);
   initLines({ cur: () => cur, save, esc, fmtH, speakerMap, renameSpeaker, api, contextText, refreshUsage });
   initWords({ api, putFile: (k, b) => store.putFile(k, b), getFile: k => store.getFile(k) });
   initMedia({ esc, fileById, getLocalFile, signedUrls, putFile: (k, b) => store.putFile(k, b), putFileSafe: (k, b) => store.putFileSafe(k, b), getFile: k => store.getFile(k) });

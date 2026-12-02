@@ -455,6 +455,13 @@ export function blurData(f) {
   return tracks.length ? { tracks } : null;
 }
 
+// redraws the open face window after an undo or redo
+export function refreshFaces() {
+  if (!F) return;
+  renderList();
+  show(Number($('fdTime').value) || F.a).catch(() => {});
+}
+
 export async function openFaces(f, a, b) {
   if (!f || f.type !== 'video') return;
   const pad = 0; a = Math.max(0, a - pad); b = Math.min(f.duration || b, b + pad);
