@@ -283,7 +283,7 @@ async function follow(box, t0) {
     const data = faces(f);
     const id = 'm' + Date.now().toString(36);
     data.tracks.push({ id, name: `Person ${data.tracks.length + 1}`, manual: true, thumb, pts });
-    data.blur[id] = true; // you drew it, so it's blurred straight away
+    setBlur(data, data.tracks[data.tracks.length - 1], F.a, F.b, true); // you drew it, so it's blurred straight away (in this clip)
     await X.save();
     status('Added and blurred. Move the slider to check it follows the face. Untick it if it looks wrong, or draw it again.');
   } catch (e) {
@@ -307,7 +307,13 @@ async function blurEverywhere() {
   // only the stretches someone isn't followed through yet
   const covers = (tr, a, b) => tr.pts.some(p => p[0] <= a + 1.2) && tr.pts.some(p => p[0] >= b - 1.2) && tr.pts.filter(p => p[0] >= a && p[0] <= b).length >= Math.max(1, (b - a) / 2.5);
   const todo = ranges.filter(([a, b]) => people.some(tr => !covers(tr, a, b)));
-  if (!todo.length) return status('These people are already blurred in every part of the video that uses this file.');
+  if (!todo.length) {
+    // they're followed everywhere already: blur them everywhere (clips where you took the blur off get it back)
+    for (const tr of people) data.blur[tr.id] = true;
+    await X.save();
+    renderList(); show(+$('fdTime').value);
+    return status('These people are now blurred in every part of the video that uses this file.');
+  }
   stopFlag = false;
   busy(true);
   const total = todo.reduce((n, [a, b]) => n + (b - a), 0);
@@ -379,6 +385,8 @@ async function blurEverywhere() {
       }
       await X.save();
     }
+    for (const tr of people) data.blur[tr.id] = true;
+    await X.save();
     status(`Done: ${people.length === 1 ? 'this person is' : 'these people are'} now blurred in every part of the video that uses this file (${todo.length} other stretch${todo.length === 1 ? '' : 'es'}). Check them in the Final video preview.`);
   } catch (e) {
     status(e.message === 'Stopped' ? 'Stopped. What was done so far is saved.' : 'Stopped: ' + e.message);
@@ -393,6 +401,40 @@ async function blurEverywhere() {
 
 // ---------- the dialog ----------
 const faces = f => { if (!f.faces) f.faces = { tracks: [], blur: {} }; f.faces.blur = f.faces.blur || {}; return f.faces; };
+// Who is blurred where. data.blur[id] is true (everywhere this person is followed) or a list of
+// stretches of the file [[a, b], ...]: ticking "Blur" in a clip adds that clip, unticking takes
+// only that clip away, so the other parts stay as they are.
+const EVERY = 1e9;
+function mergeRanges(list) {
+  const s = list.filter(([a, b]) => b > a).sort((p, q) => p[0] - q[0]);
+  const out = [];
+  for (const r of s) { const l = out[out.length - 1]; if (l && r[0] <= l[1] + 0.05) l[1] = Math.max(l[1], r[1]); else out.push([r[0], r[1]]); }
+  return out;
+}
+function blurOn(data, id, a, b) {
+  const v = data.blur[id];
+  if (v === true) return true;
+  return Array.isArray(v) && v.some(([x, y]) => y > a + 0.01 && x < b - 0.01);
+}
+function setBlur(data, tr, a, b, on) {
+  const v = data.blur[tr.id];
+  if (on) {
+    if (v === true) return;
+    data.blur[tr.id] = mergeRanges([...(Array.isArray(v) ? v : []), [a, b]]);
+    return;
+  }
+  if (!v) return;
+  const left = [];
+  for (const [x, y] of v === true ? [[0, EVERY]] : v) {
+    if (y <= a || x >= b) { left.push([x, y]); continue; }
+    if (x < a) left.push([x, a]);
+    if (y > b) left.push([b, y]);
+  }
+  // still blurred somewhere this person is actually seen?
+  if (tr.pts.some(p => left.some(([x, y]) => p[0] > x + 0.05 && p[0] < y - 0.05))) data.blur[tr.id] = mergeRanges(left);
+  else delete data.blur[tr.id];
+}
+
 function cleanBlur(data) { const ids = new Set(data.tracks.map(t => t.id)); for (const k of Object.keys(data.blur)) if (!ids.has(k)) delete data.blur[k]; }
 const status = t => { $('fdStatus').textContent = t; };
 function busy(on) {
@@ -403,13 +445,13 @@ function busy(on) {
 // How many people are blurred somewhere in a..b of the file
 export function blurredIn(f, a, b) {
   if (!f || !f.faces || !f.faces.tracks) return 0;
-  return f.faces.tracks.filter(t => f.faces.blur && f.faces.blur[t.id] && t.pts.some(p => p[0] >= a - 0.7 && p[0] <= b + 0.7)).length;
+  return f.faces.tracks.filter(t => f.faces.blur && blurOn(f.faces, t.id, a, b) && t.pts.some(p => p[0] >= a - 0.7 && p[0] <= b + 0.7)).length;
 }
 
 // Faces to blur for a file, in the shape the preview and export use
 export function blurData(f) {
   if (!f || !f.faces || !f.faces.tracks) return null;
-  const tracks = f.faces.tracks.filter(t => f.faces.blur && f.faces.blur[t.id]).map(t => ({ id: t.id, pts: t.pts }));
+  const tracks = f.faces.tracks.filter(t => f.faces.blur && f.faces.blur[t.id]).map(t => ({ id: t.id, pts: t.pts, on: Array.isArray(f.faces.blur[t.id]) ? f.faces.blur[t.id] : null }));
   return tracks.length ? { tracks } : null;
 }
 
@@ -474,7 +516,7 @@ function renderList() {
   $('fdList').innerHTML = data.tracks.length ? data.tracks.map((tr, i) => `<li data-id="${tr.id}">
       <img src="${tr.thumb || ''}" alt="" style="border-color:${COLORS[i % COLORS.length]}">
       <div><b>${i + 1}.</b> <input data-fd="name" value="${X.esc(tr.name || 'Person ' + (i + 1))}"><div class="muted small-text">${tr.manual ? 'drawn by you' : 'found automatically'} · ${X.fmtH(tr.pts[0][0])} to ${X.fmtH(tr.pts[tr.pts.length - 1][0])}</div></div>
-      <label class="fd-blur"><input type="checkbox" data-fd="blur" ${data.blur[tr.id] ? 'checked' : ''}> Blur</label>
+      <label class="fd-blur" title="Blur this person in this clip (the other parts keep their own setting)"><input type="checkbox" data-fd="blur" ${blurOn(data, tr.id, F.a, F.b) ? 'checked' : ''}> Blur here</label>
       <button class="btn ghost small" data-fd="go" type="button" title="Show this face">Show</button>
       ${tr.pts.some(p => p[0] >= F.a - 0.01 && p[0] <= F.b + 0.01) && tr.pts.some(p => p[0] < F.a - 0.01 || p[0] > F.b + 0.01) ? '<button class="btn ghost small" data-fd="cut" type="button" title="The blur follows the wrong face in this clip: take this person out of this clip only (they stay blurred in the other parts). Then click Find faces and tick the right face.">Not in this clip</button>' : ''}
       <button class="btn ghost small" data-fd="del" type="button" title="Remove">✕</button>
@@ -499,7 +541,7 @@ function wire() {
     if (!li || !F) return;
     const data = faces(F.f), tr = data.tracks.find(x => x.id === li.dataset.id);
     if (!tr) return;
-    if (e.target.dataset.fd === 'blur') { if (e.target.checked) data.blur[tr.id] = true; else delete data.blur[tr.id]; }
+    if (e.target.dataset.fd === 'blur') setBlur(data, tr, F.a, F.b, e.target.checked);
     if (e.target.dataset.fd === 'name') tr.name = e.target.value.trim() || tr.name;
     await X.save();
     show(+$('fdTime').value);
