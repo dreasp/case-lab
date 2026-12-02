@@ -11,7 +11,7 @@ const $ = id => document.getElementById(id);
 let X = null;
 export function initFaces(helpers) { X = helpers; wire(); }
 
-const STEP = 0.5;      // look at 2 pictures a second
+const STEP = 1 / 3;    // look at 3 pictures a second
 const FW = 1280;       // pictures are looked at this wide
 let ort = null, session = null;
 
@@ -194,7 +194,9 @@ async function scan() {
     const keep = found.filter(x => x.pts.length >= Math.min(3, times.length)).sort((x, y) => y.pts.length - x.pts.length).slice(0, 12);
     // replaces faces found earlier in this part of the file (faces you drew stay)
     const data = faces(f);
-    data.tracks = data.tracks.filter(tr => tr.manual || tr.pts[tr.pts.length - 1][0] < a - 0.5 || tr.pts[0][0] > b + 0.5);
+    // (a person who is also blurred in other parts only loses their points inside this clip)
+    for (const tr of data.tracks) if (!tr.manual) tr.pts = tr.pts.filter(p => p[0] < a - 0.5 || p[0] > b + 0.5);
+    data.tracks = data.tracks.filter(tr => tr.manual || tr.pts.length);
     let n = data.tracks.length;
     for (const x of keep) data.tracks.push({ id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: `Person ${++n}`, thumb: x.thumb, pts: x.pts });
     cleanBlur(data);
@@ -227,6 +229,14 @@ function patch(img, x, y, w, h) {
   let s = 0; for (let i = 0; i < p.length; i++) { p[i] -= m; s += p[i] * p[i]; }
   return { p, n: Math.sqrt(s) || 1, w, h };
 }
+// How much the face in `box` looks like the template (the person's face as seen before), -1..1
+function likeness(img, tpl, box) {
+  const p = patch(img, Math.round(box[0] * img.w + (box[2] * img.w - tpl.w) / 2), Math.round(box[1] * img.h + (box[3] * img.h - tpl.h) / 2), tpl.w, tpl.h);
+  let dot = 0;
+  for (let i = 0; i < p.p.length; i++) dot += p.p[i] * tpl.p[i];
+  return dot / (p.n * tpl.n);
+}
+
 function match(img, tpl, x0, y0, r) {
   let best = { x: x0, y: y0, s: -1 };
   for (let y = y0 - r; y <= y0 + r; y += 1) {
@@ -328,18 +338,24 @@ async function blurEverywhere() {
         const c = await grab(t);
         const g = gray(c);
         const dets = who.some(tr => !tr.manual) ? await detectFrame(c) : [];
+        const taken = new Set(); // each face found belongs to one person only
         for (const x of st) {
           const bw = Math.max(6, Math.round(x.box[2] * g.w)), bh = Math.max(6, Math.round(x.box[3] * g.h));
           let bx = Math.round(x.box[0] * g.w), by = Math.round(x.box[1] * g.h), ok = false;
-          // a face the finder sees where this person is
+          // a face the finder sees that looks like this person (and, after the first picture, is near
+          // where they were): at the start of a part the nearest face may be someone else
           if (!x.tr.manual) {
             let best = null, bs = 0;
             for (const d of dets) {
+              if (taken.has(d)) continue;
               const dist = Math.hypot((x.box[0] + x.box[2] / 2) - (d.box[0] + d.box[2] / 2), (x.box[1] + x.box[3] / 2) - (d.box[1] + d.box[3] / 2)) / Math.max(x.box[2], x.box[3]);
-              const sc = iou(x.box, d.box) > 0.1 ? 2 : dist < (first ? 2.5 : 1.2) ? 1 - dist / 3 : 0;
+              const look = x.tpl ? likeness(g, x.tpl, d.box) : 0.5;
+              let sc;
+              if (first) sc = look > 0.3 ? look + (dist < 2.5 ? 0.3 * (1 - dist / 2.5) : 0) : 0;
+              else sc = (iou(x.box, d.box) > 0.1 ? 2 : dist < 1.2 ? 1 - dist / 3 : 0) * (look > 0.1 ? 1 : 0.2);
               if (sc > bs) { bs = sc; best = d; }
             }
-            if (best) { x.box = best.box.slice(); ok = true; }
+            if (best && bs > (first ? 0.35 : 0.2)) { x.box = best.box.slice(); taken.add(best); ok = true; }
           }
           if (!ok) {
             if (!x.tpl) x.tpl = patch(g, bx, by, bw, bh);
@@ -460,6 +476,7 @@ function renderList() {
       <div><b>${i + 1}.</b> <input data-fd="name" value="${X.esc(tr.name || 'Person ' + (i + 1))}"><div class="muted small-text">${tr.manual ? 'drawn by you' : 'found automatically'} · ${X.fmtH(tr.pts[0][0])} to ${X.fmtH(tr.pts[tr.pts.length - 1][0])}</div></div>
       <label class="fd-blur"><input type="checkbox" data-fd="blur" ${data.blur[tr.id] ? 'checked' : ''}> Blur</label>
       <button class="btn ghost small" data-fd="go" type="button" title="Show this face">Show</button>
+      ${tr.pts.some(p => p[0] >= F.a - 0.01 && p[0] <= F.b + 0.01) && tr.pts.some(p => p[0] < F.a - 0.01 || p[0] > F.b + 0.01) ? '<button class="btn ghost small" data-fd="cut" type="button" title="The blur follows the wrong face in this clip: take this person out of this clip only (they stay blurred in the other parts). Then click Find faces and tick the right face.">Not in this clip</button>' : ''}
       <button class="btn ghost small" data-fd="del" type="button" title="Remove">✕</button>
     </li>`).join('') : '<li class="muted">No faces yet.</li>';
 }
@@ -497,6 +514,10 @@ function wire() {
       const best = tr.pts[Math.floor(tr.pts.length / 2)][0];
       $('fdTime').value = Math.min(F.b, Math.max(F.a, best));
       show(+$('fdTime').value);
+    } else if (b.dataset.fd === 'cut') {
+      tr.pts = tr.pts.filter(p => p[0] < F.a - 0.01 || p[0] > F.b + 0.01);
+      await X.save(); renderList(); show(+$('fdTime').value);
+      status('Taken out of this clip. If their face is in this clip, click "Find faces" and tick it, or draw a box around it.');
     } else if (b.dataset.fd === 'del') {
       data.tracks = data.tracks.filter(x => x !== tr); cleanBlur(data);
       await X.save(); renderList(); show(+$('fdTime').value);

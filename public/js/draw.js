@@ -201,7 +201,13 @@
       if (t <= a[0] || !b) { if (Math.abs(t - a[0]) <= HOLD || (b && b[0] - a[0] <= GAP)) out.push(a.slice(1)); continue; }
       if (b[0] - a[0] > GAP) { if (t - a[0] <= HOLD) out.push(a.slice(1)); else if (b[0] - t <= HOLD) out.push(b.slice(1)); continue; }
       const k = (t - a[0]) / (b[0] - a[0]);
-      out.push([1, 2, 3, 4].map(j => a[j] + (b[j] - a[j]) * k));
+      const box = [1, 2, 3, 4].map(j => a[j] + (b[j] - a[j]) * k);
+      // between two checks the face may not move in a straight line (a shaky bodycam): the blur
+      // also covers part of the way it moved, most in the middle between the checks
+      const reach = 4 * k * (1 - k);
+      const ex = Math.abs(b[1] - a[1]) * 0.6 * reach, ey = Math.abs(b[2] - a[2]) * 0.6 * reach;
+      box[0] -= ex / 2; box[2] += ex; box[1] -= ey / 2; box[3] += ey;
+      out.push(box);
     }
     return out;
   }
