@@ -362,5 +362,83 @@
     x.restore();
   }
 
-  root.CaseDraw = { drawHook, drawMedia, mediaLayout, mediaRect, drawCaptions, watermarkBox, drawWatermark, faceBoxesAt, blurBoxes, TRANSITIONS, blackAt, drawTransition, drawInfoCard };
+  // A small photo in a corner over the picture, with an optional name label and an arrow to it.
+  // ov = { corner: 'tr'|'tl'|'br'|'bl', name, dur }, t = seconds since it appeared.
+  function drawInset(x, img, W, H, ov, t) {
+    if (!img || t < 0) return;
+    const dur = ov.dur || 6;
+    if (t > dur) return;
+    const [iw, ih] = size(img);
+    if (!iw || !ih) return;
+    const tall = H > W;
+    // size: about a quarter of the height (a third of the width in a Short), never wider than 40%
+    let ph = Math.round(tall ? W * 0.34 * ih / iw : H * 0.3);
+    let pw = Math.round(ph * iw / ih);
+    if (pw > W * 0.4) { pw = Math.round(W * 0.4); ph = Math.round(pw * ih / iw); }
+    const m = Math.round(Math.min(W, H) * 0.045);
+    const corner = ov.corner || 'tr';
+    const right = corner[1] === 'r', bottom = corner[0] === 'b';
+    // bottom corners sit above the captions
+    const px = right ? W - m - pw : m;
+    const py = bottom ? Math.round(H * (tall ? 0.6 : 0.68)) - ph : m + Math.round(tall ? H * 0.08 : 0);
+    // slides in from its side and fades, and fades out at the end
+    const inT = Math.min(1, t / 0.45), outT = Math.max(0, Math.min(1, (t - (dur - 0.45)) / 0.45));
+    const ease = v => 1 - Math.pow(1 - v, 3);
+    const slide = (1 - ease(inT)) * (right ? 1 : -1) * pw * 0.35;
+    x.save();
+    x.globalAlpha = Math.min(ease(inT), 1 - outT);
+    const bw = Math.max(3, Math.round(Math.min(W, H) * 0.006));
+    x.shadowColor = 'rgba(0,0,0,0.55)'; x.shadowBlur = bw * 5; x.shadowOffsetY = bw;
+    x.fillStyle = '#fff';
+    x.fillRect(px + slide - bw, py - bw, pw + bw * 2, ph + bw * 2);
+    x.shadowColor = 'transparent';
+    x.drawImage(img, px + slide, py, pw, ph);
+    const name = String(ov.name || '').trim();
+    if (name) {
+      // the name beside the photo (towards the middle of the frame), with an arrow pointing at it
+      const fs = Math.round(Math.min(W, H) * (tall ? 0.042 : 0.036));
+      x.font = `700 ${fs}px Arial, Helvetica, sans-serif`;
+      x.textBaseline = 'middle';
+      const tw = x.measureText(name).width;
+      const padX = Math.round(fs * 0.6), boxH = Math.round(fs * 1.7), boxW = Math.round(tw + padX * 2);
+      const gap = Math.round(fs * 2.2); // room for the arrow
+      let bx = right ? px + slide - gap - boxW : px + slide + pw + gap;
+      let by = py + Math.round(ph * 0.5 - boxH / 2);
+      // too wide for the side (a Short): put the label under the photo instead, arrow pointing up
+      const under = bx < m * 0.5 || bx + boxW > W - m * 0.5;
+      if (under) { bx = Math.max(m * 0.5, Math.min(W - m * 0.5 - boxW, px + slide + pw / 2 - boxW / 2)); by = bottom ? py - gap - boxH : py + ph + gap; }
+      const labelIn = Math.min(1, Math.max(0, (t - 0.3) / 0.4));
+      x.globalAlpha = Math.min(labelIn, 1 - outT);
+      x.fillStyle = 'rgba(12,13,16,0.82)';
+      const r = Math.round(boxH * 0.2);
+      x.beginPath();
+      if (x.roundRect) x.roundRect(bx, by, boxW, boxH, r); else x.rect(bx, by, boxW, boxH);
+      x.fill();
+      x.fillStyle = '#c8102e';
+      x.fillRect(bx, by, Math.max(4, Math.round(fs * 0.14)), boxH);
+      x.fillStyle = '#fff';
+      x.textAlign = 'left';
+      x.fillText(name, bx + padX, by + boxH / 2 + 1);
+      // the arrow
+      let ax1, ay1, ax2, ay2;
+      if (!under) { ay1 = ay2 = by + boxH / 2; ax1 = right ? bx + boxW + fs * 0.3 : bx - fs * 0.3; ax2 = right ? px + slide - bw * 3 : px + slide + pw + bw * 3; }
+      else { ax1 = ax2 = bx + boxW / 2; ay1 = bottom ? by + boxH + fs * 0.3 : by - fs * 0.3; ay2 = bottom ? py - bw * 3 : py + ph + bw * 3; }
+      const grow = Math.min(1, Math.max(0, (t - 0.5) / 0.35));
+      const ex = ax1 + (ax2 - ax1) * grow, ey = ay1 + (ay2 - ay1) * grow;
+      x.strokeStyle = '#fff'; x.fillStyle = '#fff';
+      x.lineWidth = Math.max(3, Math.round(fs * 0.12)); x.lineCap = 'round';
+      x.beginPath(); x.moveTo(ax1, ay1); x.lineTo(ex, ey); x.stroke();
+      if (grow > 0.6) {
+        const ang = Math.atan2(ay2 - ay1, ax2 - ax1), hs = fs * 0.45;
+        x.beginPath();
+        x.moveTo(ex, ey);
+        x.lineTo(ex - hs * Math.cos(ang - 0.5), ey - hs * Math.sin(ang - 0.5));
+        x.lineTo(ex - hs * Math.cos(ang + 0.5), ey - hs * Math.sin(ang + 0.5));
+        x.closePath(); x.fill();
+      }
+    }
+    x.restore();
+  }
+
+  root.CaseDraw = { drawInset, drawHook, drawMedia, mediaLayout, mediaRect, drawCaptions, watermarkBox, drawWatermark, faceBoxesAt, blurBoxes, TRANSITIONS, blackAt, drawTransition, drawInfoCard };
 })(typeof self !== 'undefined' ? self : window);

@@ -82,7 +82,10 @@ export function fileKeys(p) {
   for (const o of p.own || []) if (o.key) keys.add(o.key);
   if (p.kind === 'case') {
     keys.add(`${p.id}:n:narration`);
-    for (const s of (p.story && p.story.segments) || []) for (const m of s.media || []) if (m.key) keys.add(m.key);
+    for (const s of (p.story && p.story.segments) || []) {
+      for (const m of s.media || []) if (m.key) keys.add(m.key);
+      if (s.inset && s.inset.item && s.inset.item.key) keys.add(s.inset.item.key);
+    }
     for (const sh of p.shorts || []) if (sh.narr && sh.narr.name) keys.add(`${p.id}:n:short${sh.id}`);
   }
   return [...keys];

@@ -194,7 +194,7 @@ export function renderStory() {
   let n = 0, k = 0;
   if (migrate(c)) X.save();
   $('storyList').innerHTML = st.segments.map((s, i) => s.type === 'clip' ? clipCard(s, i, ++k) : narrCard(s, i, ++n)).join('');
-  fillThumbs($('storyList'), st.segments.flatMap(s => s.media || []));
+  fillThumbs($('storyList'), st.segments.flatMap(s => [...(s.media || []), ...(s.inset && s.inset.item ? [s.inset.item] : [])]));
   renderTotals();
   fillAddClip(c);
 }
@@ -241,6 +241,31 @@ function infoCard(s) {
 }
 const openCards = new Set();
 
+// A small photo in a corner, with a name and an arrow, while the part plays underneath
+function insetBox(s) {
+  const k = s.inset || {};
+  const on = !!k.item;
+  const photos = X.cur().files.filter(f => f.type === 'photo');
+  const corners = { tr: 'Top right', tl: 'Top left', br: 'Bottom right', bl: 'Bottom left' };
+  return `<details class="seg-card" ${on || openCards.has('in' + s.id) ? 'open' : ''} data-cardbox="in${s.id}">
+    <summary>Photo in the corner${on ? ': ' + X.esc(k.name || k.item.name) : ''}</summary>
+    <div class="inset-row">
+      ${on ? `<div class="np-thumb-pic inset-thumb" data-thumb="${k.item.id}"></div>` : ''}
+      <label class="btn small">${on ? 'Change photo' : '+ Choose a photo'}<input type="file" accept="image/jpeg,image/png,image/webp" data-inset-add hidden></label>
+      ${photos.length ? `<select data-inset-case><option value="">${on ? 'Or a photo from this case…' : '+ A photo from this case…'}</option>${photos.map(f => `<option value="${f.id}">${X.esc(f.path || f.name)}</option>`).join('')}</select>` : ''}
+      ${on ? '<button class="btn ghost small" type="button" data-inset-del>Remove</button>' : ''}
+      <span class="muted small-text" data-inset-status></span>
+    </div>
+    ${on ? `<div class="card-fields">
+      <label class="small-text">Name next to it (optional)<input data-inset="name" value="${X.esc(k.name || '')}" placeholder="Irina Garcia"></label>
+      <label class="small-text">Corner<select data-inset="corner">${Object.entries(corners).map(([v, l]) => `<option value="${v}" ${(k.corner || 'tr') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="small-text">Appears<select data-inset="at">${[0, 1, 2, 3, 5, 8, 10].map(v => `<option value="${v}" ${(k.at || 0) === v ? 'selected' : ''}>${v ? v + ' s after the part starts' : 'when the part starts'}</option>`).join('')}</select></label>
+      <label class="small-text">Shown for<select data-inset="dur"><option value="0" ${!k.dur ? 'selected' : ''}>The rest of the part</option>${[4, 6, 8, 10, 15, 20].map(v => `<option value="${v}" ${k.dur === v ? 'selected' : ''}>${v} seconds</option>`).join('')}</select></label>
+    </div>` : ''}
+    <div class="muted small-text">The footage keeps playing; the photo slides into the corner with a white border${on && k.name ? ', and the name points to it with an arrow' : ''}. You'll see it in the Final video preview.</div>
+  </details>`;
+}
+
 // "Blur faces" for a clip, counting only people blurred in this clip
 function faceBtn(f, a, b) {
   if (!f || f.type !== 'video') return '';
@@ -275,6 +300,7 @@ function narrCard(s, i, n) {
       ${visuals(s, 'Shown one after another while you speak; photos slowly zoom. Without any, the footage leading up to the next clip is shown.')}
       ${narrFaceBtn(s)}
       ${infoCard(s)}
+      ${insetBox(s)}
     </div>
     <div class="seg-side">
       <button class="btn ghost" data-act="play" type="button" title="Preview from here">▶</button>
@@ -433,6 +459,13 @@ function wireList() {
     if (cb) { if (cb.open) openCards.add(cb.dataset.cardbox); else openCards.delete(cb.dataset.cardbox); }
   }, true);
   list.addEventListener('click', async e => {
+    if (e.target.closest('[data-inset-del]')) {
+      const s = story(X.cur()).segments[+e.target.closest('.seg').dataset.i];
+      delete s.inset;
+      await X.save();
+      renderStory();
+      return;
+    }
     if (e.target.closest('[data-tl="split"], [data-tl="del"], [data-tl="priv"], [data-tl="unpriv"], [data-tl="translate"], [data-tl="untr"]')) { await onLineEdit(e); return; }
     const mb = e.target.closest('[data-media]');
     if (mb) {
@@ -516,6 +549,40 @@ function wireList() {
       return;
     }
     if (e.target.dataset.card) return; // saved while typing
+    // the corner photo: picking the photo, and its settings
+    if (e.target.matches('[data-inset-add], [data-inset-case]')) {
+      const c = X.cur();
+      const s = story(c).segments[+e.target.closest('.seg').dataset.i];
+      openCards.add('in' + s.id);
+      let item = null;
+      if (e.target.matches('[data-inset-add]')) {
+        const files = [...e.target.files]; e.target.value = '';
+        if (!files.length) return;
+        const st = e.target.closest('.seg-card').querySelector('[data-inset-status]');
+        if (st) st.textContent = 'Adding…';
+        const { items, skipped } = await addFiles(c.id, files);
+        if (skipped.length) alert(`This could not be used: ${skipped.join(', ')}`);
+        item = items[0];
+      } else {
+        const f = X.fileById(e.target.value); e.target.value = '';
+        if (f) item = casePhotoItem(f);
+      }
+      if (!item) return;
+      s.inset = { corner: 'tr', at: 0, dur: 0, ...(s.inset || {}), item };
+      if (!s.inset.name) s.inset.name = '';
+      await X.save();
+      renderStory();
+      return;
+    }
+    if (e.target.dataset.inset) {
+      const s = story(X.cur()).segments[+e.target.closest('.seg').dataset.i];
+      if (!s.inset) return;
+      const k = e.target.dataset.inset;
+      s.inset[k] = k === 'at' || k === 'dur' ? +e.target.value : e.target.value;
+      await X.save();
+      if (k === 'name') renderStory();
+      return;
+    }
     if (e.target.matches('[data-media-add], [data-case-photo], [data-media-replace]')) {
       const c = X.cur();
       const s = story(c).segments[+e.target.closest('.seg').dataset.i];

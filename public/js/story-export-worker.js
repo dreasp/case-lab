@@ -325,7 +325,7 @@ async function run(job) {
   const ctx = canvas.getContext('2d', { alpha: false });
   // captions and the logo go on a separate layer, so they don't end up in the crossfade picture
   const cards = job.cards || [];
-  const layered = !!(job.captions || job.watermark || cards.length || job.hook);
+  const layered = !!(job.captions || job.watermark || cards.length || job.hook || (job.insets && job.insets.length));
   const out = layered ? new OffscreenCanvas(W, H) : canvas;
   const octx = layered ? out.getContext('2d', { alpha: false }) : ctx;
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
@@ -422,6 +422,7 @@ async function run(job) {
     if (nb != null) CaseDraw.drawTransition(ctx, W, H, 'black', t - nb, null);
     if (layered) octx.drawImage(canvas, 0, 0);
     for (const cd of cards) if (t >= cd.t0 && t < cd.t0 + (cd.card.dur || 6)) CaseDraw.drawInfoCard(octx, W, H, cd.card, t - cd.t0);
+    for (const ins of job.insets || []) if (t >= ins.t0 && t < ins.t0 + ins.ov.dur) CaseDraw.drawInset(octx, await imageOf(ins.img), W, H, ins.ov, t - ins.t0);
     if (job.hook && t < job.hook.dur) CaseDraw.drawHook(octx, W, H, job.hook.text, t, job.hook.dur);
     if (job.captions) CaseDraw.drawCaptions(octx, W, H, job.captions.cues, t, job.captions.style);
     if (job.watermark) CaseDraw.drawWatermark(octx, job.watermark.img, W, H, t, job.watermark);

@@ -236,6 +236,10 @@ export function renderFinish() {
 }
 
 // ---------- the plan: every segment on the final timeline ----------
+// A small photo in a corner (with a name and an arrow), shown over whatever plays in this part
+const insetOf = s => (s.inset && s.inset.item ? s.inset : null);
+const insetTimes = sg => { const a = Math.min(sg.inset.at || 0, Math.max(0, sg.dur - 1)); return { t0: sg.t0 + a, dur: Math.max(1, Math.min(sg.inset.dur || (sg.dur - a), sg.dur - a)) }; };
+
 function buildPlan(c, matched) {
   const segs = storySegs(c);
   const byId = Object.fromEntries(matched.map(m => [m.id, m]));
@@ -254,7 +258,7 @@ function buildPlan(c, matched) {
       const dur = Math.max(0.5, s.end - s.start);
       files.add(f.id); if (!direct(f) || f.type === 'audio') convert.add(f.id);
       const pic = (s.media || []).length ? { own: s.media } : f.type === 'video' ? { file: f, from: s.start } : { card: f.analysis && f.analysis.camera ? cap(f.analysis.camera) : 'Audio recording', sub: label(f) };
-      out.push({ kind: 'clip', t0: t, dur, file: f, from: s.start, pic, sound: [{ file: f, from: s.start, gain: 1 }], seg: s, trans: transOf(s, out.length) });
+      out.push({ kind: 'clip', t0: t, dur, file: f, from: s.start, pic, sound: [{ file: f, from: s.start, gain: 1 }], seg: s, trans: transOf(s, out.length), inset: insetOf(s) });
       clips++;
       t += dur;
       continue;
@@ -264,7 +268,7 @@ function buildPlan(c, matched) {
       const own = s.media || [];
       if (!own.length) continue;
       const dur = own.reduce((d, it) => d + (it.kind === 'video' ? (it.len || 5) : 3.5), 0);
-      out.push({ kind: 'media', t0: t, dur, pic: { own }, sound: [], seg: s, trans: transOf(s, out.length) });
+      out.push({ kind: 'media', t0: t, dur, pic: { own }, sound: [], seg: s, trans: transOf(s, out.length), inset: insetOf(s) });
       t += dur;
       continue;
     }
@@ -311,7 +315,7 @@ function buildPlan(c, matched) {
     else if (mode === 'prev') { if (!tryPrev() && !tryNext()) still(); }
     else if (mode === 'still') still();
     const card = s.card && (s.card.date || s.card.place) ? s.card : null;
-    out.push({ kind: 'narr', t0: t, dur, pic, sound, narr: { a0: m.a0, len, lead: LEAD }, match: m, seg: s, trans: transOf(s, out.length), card });
+    out.push({ kind: 'narr', t0: t, dur, pic, sound, narr: { a0: m.a0, len, lead: LEAD }, match: m, seg: s, trans: transOf(s, out.length), card, inset: insetOf(s) });
     t += dur;
   }
   return { segs: out, total: t, clips, files, convert };
@@ -626,6 +630,16 @@ async function exportVideo() {
       }
     }
 
+    // photos in a corner
+    for (const sg of plan.segs) {
+      if (!sg.inset) continue;
+      const it = sg.inset.item, sid = 'inset:' + it.id;
+      if (sources[sid]) continue;
+      const blob = await mediaBlob(it);
+      if (!blob) throw new Error(`The corner photo "${it.name}" could not be found. Pick it again in that part's "Photo in the corner".`);
+      sources[sid] = { blob, name: it.name };
+    }
+
     // 3) The job for the background engine
     const where = (f, t) => locate.get(f.id)(t);
     const mutes = await planSwears(c, plan, opts.mute !== false ? muteMatcher(muteList()) : null);
@@ -656,6 +670,7 @@ async function exportVideo() {
       muteHow: opts.muteHow || 'silence',
       cuts: plan.segs.map(sg => ({ T: sg.t0, kind: sg.trans || 'none' })),
       cards: plan.segs.filter(sg => sg.card).map(sg => ({ t0: sg.t0 + (sg.card.at || 0), card: sg.card })),
+      insets: plan.segs.filter(sg => sg.inset).map(sg => { const w = insetTimes(sg); return { t0: w.t0, img: 'inset:' + sg.inset.item.id, ov: { corner: sg.inset.corner || 'tr', name: sg.inset.name || '', dur: w.dur } }; }),
       frame: c.isShort ? shortFrame(c) : null,
       capY: capYOf(c),
       hook: c.isShort && (c.hook || '').trim() ? { text: c.hook.trim(), dur: 4 } : null,
@@ -845,6 +860,19 @@ function snapshotNow() {
   if (!drawPicture(snapCanvas.getContext('2d'), W, H, true)) return null;
   return snapCanvas;
 }
+// corner photos for the preview, loaded once
+const insetImgs = new Map();
+function insetImage(it) {
+  let e = insetImgs.get(it.id);
+  if (!e) {
+    e = { img: new Image(), ok: false };
+    insetImgs.set(it.id, e);
+    e.img.onload = () => { e.ok = true; };
+    mediaUrl(it).then(u => { if (u) e.img.src = u; }).catch(() => {});
+  }
+  return e.ok ? e.img : null;
+}
+
 function drawFx(T) {
   const [W, H] = fxSize();
   const x = $('fpFx').getContext('2d');
@@ -861,6 +889,13 @@ function drawFx(T) {
   const next = segs[PV.i + 1];
   if (next && next.trans === 'black' && next.t0 - T <= CaseDraw.TRANSITIONS.black.d / 2 && next.t0 > T) CaseDraw.drawTransition(x, W, H, 'black', T - next.t0, null);
   if (sg.card) { const a = sg.card.at || 0; if (into >= a && into < a + (sg.card.dur || 6)) CaseDraw.drawInfoCard(x, W, H, sg.card, into - a); }
+  if (sg.inset) {
+    const w = insetTimes(sg);
+    if (T >= w.t0 && T < w.t0 + w.dur) {
+      const img = insetImage(sg.inset.item);
+      if (img) CaseDraw.drawInset(x, img, W, H, { corner: sg.inset.corner || 'tr', name: sg.inset.name || '', dur: w.dur }, T - w.t0);
+    }
+  }
   if (PV.hook && T < 4) CaseDraw.drawHook(x, W, H, PV.hook, T, 4);
   // soft fade out at the very end (as in the export)
   const fo = Math.min(1.2, PV.plan.total / 4);
