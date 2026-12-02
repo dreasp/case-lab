@@ -241,6 +241,56 @@ function infoCard(s) {
 }
 const openCards = new Set();
 
+// ---------- picking several parts at once (to move or hide them together) ----------
+const picked = new Set();   // segment ids
+let lastPick = null;
+// Moves the picked parts, in their order, to just before `beforeId` (null = the end, '' = the top)
+function moveGroup(segs, beforeId) {
+  const group = segs.filter(s => picked.has(s.id));
+  const rest = segs.filter(s => !picked.has(s.id));
+  let at = beforeId === '' ? 0 : beforeId == null ? rest.length : rest.findIndex(s => s.id === beforeId);
+  if (at < 0) at = rest.length;
+  rest.splice(at, 0, ...group);
+  segs.splice(0, segs.length, ...rest);
+}
+function partName(s, segs) {
+  const n = segs.slice(0, segs.indexOf(s) + 1).filter(x => x.type === s.type).length;
+  return s.type === 'clip' ? `Clip ${n}: ${s.label || ''}` : `Narration ${n}: ${(s.text || '').slice(0, 50)}${(s.text || '').length > 50 ? '…' : ''}`;
+}
+function renderPickBar() {
+  const bar = $('storyPickBar');
+  const segs = story(X.cur()).segments;
+  for (const id of [...picked]) if (!segs.some(s => s.id === id)) picked.delete(id);
+  if (!picked.size) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+  const others = segs.filter(s => !picked.has(s.id));
+  bar.classList.remove('hidden');
+  bar.innerHTML = `<strong>${picked.size} part${picked.size > 1 ? 's' : ''} picked</strong>
+    <select data-pickto><option value="">Move them to…</option><option value="__top">The very top</option>${others.map(s => `<option value="${s.id}">Before ${X.esc(partName(s, segs))}</option>`).join('')}<option value="__end">The very end</option></select>
+    <button class="btn ghost small" type="button" data-pickact="hide">Hide them</button>
+    <button class="btn ghost small" type="button" data-pickact="show">Show them</button>
+    <button class="btn ghost small" type="button" data-pickact="clear">Clear</button>
+    <span class="muted small-text">Or drag one of them: all picked parts move together.</span>`;
+}
+function wirePickBar() {
+  $('storyPickBar').addEventListener('change', async e => {
+    if (!e.target.matches('[data-pickto]') || !e.target.value) return;
+    const v = e.target.value;
+    moveGroup(story(X.cur()).segments, v === '__top' ? '' : v === '__end' ? null : v);
+    await X.save();
+    renderStory();
+  });
+  $('storyPickBar').addEventListener('click', async e => {
+    const b = e.target.closest('[data-pickact]');
+    if (!b) return;
+    const act = b.dataset.pickact;
+    if (act !== 'clear') {
+      for (const s of story(X.cur()).segments) if (picked.has(s.id)) { if (act === 'hide') s.hidden = true; else delete s.hidden; }
+      await X.save();
+    } else picked.clear();
+    renderStory();
+  });
+}
+
 // A small photo in a corner, with a name and an arrow, while the part plays underneath
 function insetBox(s) {
   const k = s.inset || {};
@@ -287,11 +337,11 @@ function narrFaceBtn(s) {
 }
 
 function narrCard(s, i, n) {
-  return `<li class="seg narr" data-i="${i}">
-    <div class="seg-handle" title="Drag to move">⠿</div>
+  return `<li class="seg narr ${s.hidden ? 'seg-off' : ''} ${picked.has(s.id) ? 'seg-picked' : ''}" data-i="${i}">
+    <div class="seg-handle" title="Drag to move">⠿<input type="checkbox" class="seg-pick" data-pick ${picked.has(s.id) ? 'checked' : ''} title="Pick several parts to move or hide them together (Shift+click picks everything in between)"></div>
     <div>
       ${transPick(s, i)}
-      <div class="seg-num">Narration ${n} · <span class="mono" data-est>${X.fmtH(narrSecs(s.text))}</span></div>
+      <div class="seg-num">Narration ${n} · <span class="mono" data-est>${X.fmtH(narrSecs(s.text))}</span>${s.hidden ? ' · <span class="seg-offtag">Hidden from the video</span>' : ''}</div>
       <textarea rows="${Math.min(8, Math.max(2, Math.ceil((s.text || '').length / 110)))}" data-field="text" placeholder="Write what you will say here">${X.esc(s.text || '')}</textarea>
       <div class="seg-ai">
         <button class="btn ghost small" data-act="setup" type="button" title="Gemini rewrites this part so it prepares the viewer for the clip that comes next, instead of recapping the one before (well under 1 cent)">${busySetup.has(s.id) ? 'Rewriting…' : 'Rewrite to set up the next clip'}</button>
@@ -304,6 +354,7 @@ function narrCard(s, i, n) {
     </div>
     <div class="seg-side">
       <button class="btn ghost" data-act="play" type="button" title="Preview from here">▶</button>
+      <button class="btn ghost" data-act="hide" type="button" title="${s.hidden ? 'Put this part back in the video' : 'Leave this part out of the video for now (nothing is deleted)'}">${s.hidden ? 'Show' : 'Hide'}</button>
       <button class="btn ghost" data-act="up" type="button" title="Move up">↑</button>
       <button class="btn ghost" data-act="down" type="button" title="Move down">↓</button>
       <button class="btn ghost" data-act="del" type="button" title="Delete">✕</button>
@@ -389,11 +440,11 @@ function clipLines(f, s) {
 
 function clipCard(s, i, k) {
   const f = X.fileById(s.file);
-  return `<li class="seg clip" data-i="${i}">
-    <div class="seg-handle" title="Drag to move">⠿</div>
+  return `<li class="seg clip ${s.hidden ? 'seg-off' : ''} ${picked.has(s.id) ? 'seg-picked' : ''}" data-i="${i}">
+    <div class="seg-handle" title="Drag to move">⠿<input type="checkbox" class="seg-pick" data-pick ${picked.has(s.id) ? 'checked' : ''} title="Pick several parts to move or hide them together (Shift+click picks everything in between)"></div>
     <div>
       ${transPick(s, i)}
-      <div class="seg-num">Clip ${k} · <span class="mono">${X.fmtH(s.end - s.start)}</span></div>
+      <div class="seg-num">Clip ${k} · <span class="mono">${X.fmtH(s.end - s.start)}</span>${s.hidden ? ' · <span class="seg-offtag">Hidden from the video</span>' : ''}</div>
       <div class="seg-head"><strong>${X.esc(s.label || 'Clip')}</strong><span class="seg-file">${X.esc(label(f))}</span></div>
       ${s.why ? `<div class="seg-why">${X.esc(s.why)}</div>` : ''}
       <div class="seg-trim">
@@ -410,6 +461,7 @@ function clipCard(s, i, k) {
     <div class="seg-side">
       <button class="btn ghost" data-act="play" type="button" title="Preview from here">▶</button>
       <button class="btn ghost" data-act="view" type="button" title="Open the full file at this point">Open</button>
+      <button class="btn ghost" data-act="hide" type="button" title="${s.hidden ? 'Put this clip back in the video' : 'Leave this clip out of the video for now (nothing is deleted)'}">${s.hidden ? 'Show' : 'Hide'}</button>
       <button class="btn ghost" data-act="splitclip" type="button" title="Cut this clip in two at its middle: then set where the first one ends and the second one starts, to leave out the middle">Split</button>
       <button class="btn ghost" data-act="dupclip" type="button" title="Make a copy of this clip right below it">Copy</button>
       <button class="btn ghost" data-act="up" type="button" title="Move up">↑</button>
@@ -423,10 +475,13 @@ function renderTotals() {
   const c = X.cur();
   const segs = story(c).segments;
   if (!segs.length) { $('storyTotals').textContent = ''; return; }
-  const clip = segs.filter(s => s.type === 'clip').reduce((a, s) => a + segSecs(s), 0);
-  const narr = segs.filter(s => s.type === 'narration').reduce((a, s) => a + segSecs(s), 0);
+  const on = segs.filter(s => !s.hidden);
+  const clip = on.filter(s => s.type === 'clip').reduce((a, s) => a + segSecs(s), 0);
+  const narr = on.filter(s => s.type === 'narration').reduce((a, s) => a + segSecs(s), 0);
   const tot = clip + narr;
-  $('storyTotals').textContent = `about ${X.fmtH(tot)} · footage ${Math.round(clip / (tot || 1) * 100)}% · ${segs.filter(s => s.type === 'clip').length} clips · ${segs.filter(s => s.type === 'narration').length} narration parts`;
+  const off = segs.length - on.length;
+  $('storyTotals').textContent = `about ${X.fmtH(tot)} · footage ${Math.round(clip / (tot || 1) * 100)}% · ${on.filter(s => s.type === 'clip').length} clips · ${on.filter(s => s.type === 'narration').length} narration parts${off ? ` · ${off} hidden` : ''}`;
+  renderPickBar();
 }
 
 function fillAddClip(c) {
@@ -459,6 +514,21 @@ function wireList() {
     if (d) { if (d.open) openVis.add(d.dataset.vis); else openVis.delete(d.dataset.vis); }
     const cb = e.target.closest && e.target.closest('[data-cardbox]');
     if (cb) { if (cb.open) openCards.add(cb.dataset.cardbox); else openCards.delete(cb.dataset.cardbox); }
+  }, true);
+  wirePickBar();
+  list.addEventListener('click', e => {
+    const box = e.target.closest('[data-pick]');
+    if (!box) return;
+    e.stopPropagation();
+    const segs = story(X.cur()).segments;
+    const i = +box.closest('.seg').dataset.i;
+    const id = segs[i].id;
+    if (e.shiftKey && lastPick != null) {
+      const j = segs.findIndex(s => s.id === lastPick);
+      if (j >= 0) for (let k = Math.min(i, j); k <= Math.max(i, j); k++) picked.add(segs[k].id);
+    } else if (box.checked) picked.add(id); else picked.delete(id);
+    lastPick = id;
+    renderStory();
   }, true);
   list.addEventListener('click', async e => {
     if (e.target.closest('[data-inset-del]')) {
@@ -507,6 +577,7 @@ function wireList() {
     }
     if (act === 'lines') { if (editLines.has(s.id)) editLines.delete(s.id); else editLines.add(s.id); renderStory(); return; }
     if (act === 'view') { const f = X.fileById(s.file); if (f) X.openViewer(f, s.start); return; }
+    if (act === 'hide') { if (s.hidden) delete s.hidden; else s.hidden = true; await X.save(); renderStory(); return; }
     if (act === 'splitclip' || act === 'dupclip') {
       // a copy right below (same settings); Split also cuts the time in two at the middle
       const copy = { ...JSON.parse(JSON.stringify(s)), id: newId() };
@@ -659,6 +730,11 @@ function wireList() {
     const li = e.target.closest('.seg');
     if (from == null || !li) return;
     const segs = story(X.cur()).segments;
+    if (picked.size > 1 && picked.has(segs[from].id)) {
+      const target = segs[+li.dataset.i];
+      if (!picked.has(target.id)) { moveGroup(segs, target.id); await X.save(); renderStory(); }
+      return;
+    }
     let to = +li.dataset.i;
     const [moved] = segs.splice(from, 1);
     if (from < to) to--;
@@ -767,6 +843,7 @@ async function playAt(i, from = null) {
   const v = $('spVideo'), a = $('spAudio'), narr = $('spNarr');
   v.pause(); a.pause();
   try { speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+  while (i < segs.length && segs[i].hidden) i++;
   if (i >= segs.length) { $('spMeta').textContent = 'End of the story'; narr.textContent = 'End of the story.'; narr.classList.remove('hidden'); return; }
   P.i = i;
   P.paused = false; $('spPause').textContent = 'Pause';

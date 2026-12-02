@@ -249,9 +249,10 @@ function buildPlan(c, matched) {
   const files = new Set(), convert = new Set();
   let t = 0, clips = 0;
   const transOf = (s, k) => (k ? s.trans || (c.story && c.story.trans) || 'none' : 'none');
-  const clipAt = (i, dir) => { for (let k = i + dir; k >= 0 && k < segs.length; k += dir) if (segs[k].type === 'clip' && X.fileById(segs[k].file)) return segs[k]; return null; };
+  const clipAt = (i, dir) => { for (let k = i + dir; k >= 0 && k < segs.length; k += dir) if (segs[k].type === 'clip' && !segs[k].hidden && X.fileById(segs[k].file)) return segs[k]; return null; };
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i];
+    if (s.hidden) continue; // left out for now (Hide in the Story tab)
     if (s.type === 'clip') {
       const f = X.fileById(s.file);
       if (!f) continue;

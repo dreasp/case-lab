@@ -556,3 +556,11 @@ input[type=range] { padding: 0; accent-color: var(--gold); }
 .inset-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .inset-thumb { width: 72px; height: 54px; border-radius: 6px; overflow: hidden; }
 .inset-thumb img, .inset-thumb video { width: 100%; height: 100%; object-fit: cover; }
+.seg-handle { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.seg-pick { width: 16px; height: 16px; cursor: pointer; }
+.seg.seg-off { opacity: 0.45; }
+.seg.seg-off:hover { opacity: 0.8; }
+.seg-offtag { color: #f0a46b; font-weight: 600; }
+.seg.seg-picked { outline: 2px solid #4a8fe0; outline-offset: -2px; }
+.story-pickbar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 14px; margin: 8px 0; background: #1b2a3d; border: 1px solid #4a8fe0; border-radius: 10px; }
+.story-pickbar select { max-width: 360px; }
