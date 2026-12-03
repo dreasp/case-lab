@@ -311,6 +311,13 @@ async function followRange(f, who, a, b, tick) {
     const near = tr.pts.reduce((x, p) => (Math.min(Math.abs(p[0] - a), Math.abs(p[0] - b)) < Math.min(Math.abs(x[0] - a), Math.abs(x[0] - b)) ? p : x));
     st.push({ tr, box: near.slice(1), pts: [], lost: 0, tpl: null, src: near[0] });
   }
+  // Go from where they were last seen: a stretch right before a clip (the footage under a narration
+  // that leads into it) is followed backwards from the start of the clip, picture by picture, so the
+  // blur stays on the same person instead of jumping to someone who looks alike at the far end.
+  const back = st.length && st.every(x => x.src >= b - 0.5);
+  const t0 = back ? b : a;
+  // right next to where they were seen: keep to that spot; farther away: look for the face that looks most like them
+  for (const x of st) x.fresh = Math.abs(x.src - t0) > 2.5;
   // the look of each person comes from the nearest moment they were seen (may be another stretch)
   for (const x of st) {
     if (x.src >= a - 0.01 && x.src <= b + 0.01) continue;
@@ -319,8 +326,10 @@ async function followRange(f, who, a, b, tick) {
     x.tpl = patch(g, Math.round(x.box[0] * g.w), Math.round(x.box[1] * g.h), Math.max(6, Math.round(x.box[2] * g.w)), Math.max(6, Math.round(x.box[3] * g.h)));
   }
   await openSource(f, a, b);
-  let first = true;
-  for (let t = a; t <= b + 0.001; t += step) {
+  const times = [];
+  for (let t = a; t <= b + 0.001; t += step) times.push(t);
+  if (back) times.reverse();
+  for (const t of times) {
     if (stopFlag) throw new Error('Stopped');
     const c = await grab(t);
     const g = gray(c);
@@ -338,15 +347,15 @@ async function followRange(f, who, a, b, tick) {
           const dist = Math.hypot((x.box[0] + x.box[2] / 2) - (d.box[0] + d.box[2] / 2), (x.box[1] + x.box[3] / 2) - (d.box[1] + d.box[3] / 2)) / Math.max(x.box[2], x.box[3]);
           const look = x.tpl ? likeness(g, x.tpl, d.box) : 0.5;
           let sc;
-          if (first) sc = look > 0.3 ? look + (dist < 2.5 ? 0.3 * (1 - dist / 2.5) : 0) : 0;
+          if (x.fresh) sc = look > 0.3 ? look + (dist < 2.5 ? 0.3 * (1 - dist / 2.5) : 0) : 0;
           else sc = (iou(x.box, d.box) > 0.1 ? 2 : dist < 1.2 ? 1 - dist / 3 : 0) * (look > 0.1 ? 1 : 0.2);
           if (sc > bs) { bs = sc; best = d; }
         }
-        if (best && bs > (first ? 0.35 : 0.2)) { x.box = best.box.slice(); taken.add(best); ok = true; }
+        if (best && bs > (x.fresh ? 0.35 : 0.2)) { x.box = best.box.slice(); taken.add(best); ok = true; }
       }
       if (!ok) {
         if (!x.tpl) x.tpl = patch(g, bx, by, bw, bh);
-        const m = match(g, x.tpl, bx, by, Math.max(4, Math.round(Math.max(bw, bh) * (first ? 1.2 : 0.6))));
+        const m = match(g, x.tpl, bx, by, Math.max(4, Math.round(Math.max(bw, bh) * (x.fresh ? 1.2 : 0.6))));
         if (m.s > 0.35) { x.box = [m.x / g.w, m.y / g.h, bw / g.w, bh / g.h]; ok = true; }
       }
       if (ok) {
@@ -357,7 +366,7 @@ async function followRange(f, who, a, b, tick) {
       } else x.lost += step;
       if (ok || x.lost <= 3) x.pts.push([Math.round(t * 100) / 100, ...x.box.map(v => Math.round(v * 10000) / 10000)]);
     }
-    first = false;
+    for (const x of st) x.fresh = false;
     if (tick) tick(step);
   }
   for (const x of st) {
