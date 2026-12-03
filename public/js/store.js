@@ -87,6 +87,11 @@ export function fileKeys(p) {
       if (s.inset && s.inset.item && s.inset.item.key) keys.add(s.inset.item.key);
     }
     for (const sh of p.shorts || []) if (sh.narr && sh.narr.name) keys.add(`${p.id}:n:short${sh.id}`);
+    // your photos and videos in the Shorts (start, end, under a narration part, over a clip)
+    for (const sh of p.shorts || []) {
+      const lists = [sh.startMedia, sh.endMedia, sh.introMedia, sh.outroMedia, ...(sh.clips || []).flatMap(k => [k.media, k.setupMedia])];
+      for (const m of lists.flatMap(l => l || [])) if (m.key) keys.add(m.key);
+    }
   }
   return [...keys];
 }

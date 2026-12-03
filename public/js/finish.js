@@ -228,7 +228,7 @@ export function renderFinish() {
         <span class="np-adj small-text">Start <button class="btn ghost" data-act="start" data-d="-0.25" type="button">−</button><button class="btn ghost" data-act="start" data-d="0.25" type="button">+</button>
         End <button class="btn ghost" data-act="end" data-d="-0.25" type="button">−</button><button class="btn ghost" data-act="end" data-d="0.25" type="button">+</button></span>
         ${x.ok ? '<span class="np-ok small-text">Matched</span>' : '<span class="np-bad small-text">Check this one: the timing looks off</span>'}` : ''}
-        ${(p.media || []).length ? `<span class="small-text muted np-under">On screen: your ${p.media.length} photo${p.media.length > 1 ? 's/videos' : ' or video'} (set on the Story tab)</span>` : `<label class="small-text muted np-under">Under it <select data-under="${p.id}">${Object.entries(UNDER).map(([k, v]) => `<option value="${k}" ${(under[p.id] || 'next') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>`}
+        ${(p.media || []).length ? `<span class="small-text muted np-under">On screen: your ${p.media.length} photo${p.media.length > 1 ? 's/videos' : ' or video'} (set on the ${c.isShort ? 'Shorts' : 'Story'} tab)</span>` : `<label class="small-text muted np-under">Under it <select data-under="${p.id}">${Object.entries(UNDER).map(([k, v]) => `<option value="${k}" ${(under[p.id] || 'next') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>`}
       </div>
       <div class="np-text">${X.esc(p.text.slice(0, 220))}${p.text.length > 220 ? '…' : ''}</div>
     </li>`;

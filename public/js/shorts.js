@@ -108,6 +108,15 @@ function narrFaces(sh, partId, under) {
   return `<button class="btn ghost small sc-narrfaces" data-sa="nfaces" data-part="${partId}" type="button" title="Blur faces in the footage that plays while you say this part (${X.fmtH(u.a)} to ${X.fmtH(u.b)} of ${X.esc(u.f.path || u.f.name)})">${n ? `Blurred faces under this narration (${n})` : 'Blur faces under this narration'}</button>`;
 }
 
+// Your own photos or videos in place of the footage the app picked (under a narration part, or over a clip)
+function ownBlock(sh, list, field, title, hint, casePhotos) {
+  const items = list || [];
+  return `<details class="seg-vis short-own" ${items.length ? 'open' : ''}><summary>${title}${items.length ? ` (${items.length})` : ''}</summary>
+    ${stripHtml(items, sh.id + '|' + field, casePhotos, hint, 0)}</details>`;
+}
+const allMedia = sh => [...(sh.startMedia || []), ...(sh.endMedia || []), ...(sh.introMedia || []), ...(sh.outroMedia || []),
+  ...sh.clips.flatMap(k => [...(k.media || []), ...(k.setupMedia || [])])];
+
 // Everything she records, in the order it plays (one audio file; the app finds each part)
 const scriptParts = sh => [sh.intro, ...(isTT(sh) ? sh.clips.map(k => k.setup) : []), sh.outro].map(x => (x || '').trim()).filter(Boolean);
 
@@ -179,9 +188,11 @@ export function renderShorts() {
       <div class="short-fields">
         <label class="small-text">On-screen hook (first 4 seconds, top of the screen)<input data-sf="hook" value="${X.esc(sh.hook || '')}" placeholder="A short line that makes people stay"></label>
         <label class="small-text">${tt ? 'Your opening to record (plays first; the first sentence is the spoken hook)' : 'Your intro to record (plays first, over the footage with its sound off)'}<textarea data-sf="intro" rows="3" placeholder="${X.esc(sh.introDraft ? 'Idea: ' + sh.introDraft : 'Leave empty for footage only')}">${X.esc(sh.intro || '')}</textarea>
-        ${narrFaces(sh, sh.id + 'n', under)}</label>
-        ${tt ? '' : `<label class="small-text">Your ending to record (plays after the clip, over the footage that follows with its sound off)<textarea data-sf="outro" rows="3" placeholder="What happened next, in 2 or 3 sentences">${X.esc(sh.outro || '')}</textarea>${narrFaces(sh, sh.id + 'o', under)}</label>`}
+        ${(sh.introMedia || []).length ? '' : narrFaces(sh, sh.id + 'n', under)}</label>
+        ${tt ? '' : `<label class="small-text">Your ending to record (plays after the clip, over the footage that follows with its sound off)<textarea data-sf="outro" rows="3" placeholder="What happened next, in 2 or 3 sentences">${X.esc(sh.outro || '')}</textarea>${(sh.outroMedia || []).length ? '' : narrFaces(sh, sh.id + 'o', under)}</label>`}
       </div>
+      <div class="short-owns">${ownBlock(sh, sh.introMedia, 'introMedia', 'Your photos or videos instead of the footage under the intro', 'Shown while you say the intro, in place of the footage. Videos play quietly under your voice.', casePhotos)}
+        ${tt ? '' : ownBlock(sh, sh.outroMedia, 'outroMedia', 'Your photos or videos instead of the footage under the ending', 'Shown while you say the ending, in place of the footage. Videos play quietly under your voice.', casePhotos)}</div>
       ${scriptParts(sh).length ? `<div class="short-rec small-text muted">${tt
         ? `Full script: ${words} words, about ${X.fmtH(words / 2.6)} of narration. Record it all in one go (one audio file, a short pause between the parts), then upload it in "Preview and export": the app finds where each part is.`
         : 'Record the intro and the ending in one go (one audio file, with a short pause between them), then upload it in "Preview and export": the app finds where each part is.'}
@@ -191,7 +202,8 @@ export function renderShorts() {
       </details>
       ${sh.clips.map((k, j) => {
         const f = X.fileById(k.file);
-        return `${tt ? `<label class="small-text sc-setup">Your narration before clip ${j + 1}<textarea data-skt="setup" data-k="${j}" rows="2" placeholder="Leave empty to go straight into the clip">${X.esc(k.setup || '')}</textarea>${narrFaces(sh, sh.id + 'k' + k.id, under)}</label>` : ''}
+        return `${tt ? `<label class="small-text sc-setup">Your narration before clip ${j + 1}<textarea data-skt="setup" data-k="${j}" rows="2" placeholder="Leave empty to go straight into the clip">${X.esc(k.setup || '')}</textarea>${(k.setupMedia || []).length ? '' : narrFaces(sh, sh.id + 'k' + k.id, under)}</label>
+        ${ownBlock(sh, k.setupMedia, 'setup:' + k.id, 'Your photos or videos instead of the footage under this narration', 'Shown while you say this part, in place of the footage. Videos play quietly under your voice.', casePhotos)}` : ''}
         <div class="short-clip" data-k="${j}">
           <div class="sc-file muted">${tt ? `<strong>Clip ${j + 1}${k.label ? ': ' + X.esc(k.label) : ''}</strong> · ` : ''}${X.esc(f ? f.path || f.name : 'missing file')}</div>
           Start <button class="btn ghost small" data-sa="nudge" data-edge="start" data-d="-5" type="button">−5s</button><button class="btn ghost small" data-sa="nudge" data-edge="start" data-d="-1" type="button">−1s</button>
@@ -203,9 +215,11 @@ export function renderShorts() {
           ${f && f.transcript ? `<button class="btn ghost small" data-sa="lines" type="button">${editLines.has(k.id) ? 'Done editing lines' : 'Edit lines (who said what)'}</button>` : ''}
           ${sh.clips.length > 1 ? '<button class="btn ghost small" data-sa="delclip" type="button" title="Remove this clip">✕</button>' : ''}
           ${f && editLines.has(k.id) ? `<div class="tl-box short-lines" data-lines-for="${f.id}">${linesHtml(f, linesBetween(f, k.start, k.end))}</div>` : ''}
+          ${ownBlock(sh, k.media, 'clip:' + k.id, (k.media || []).length ? 'Your photos or videos are shown instead of this clip' : 'Show your photos or videos instead of this clip', `Shown for the ${Math.round(k.end - k.start)} seconds of this clip in place of its picture; the clip's sound and captions keep playing. Remove them all to bring the clip's picture back.`, casePhotos)}
         </div>`;
       }).join('')}
-      ${tt ? `<div class="short-fields"><label class="small-text">Your ending to record (how the case ended: charges, verdict, sentence)<textarea data-sf="outro" rows="4" placeholder="How the case ended">${X.esc(sh.outro || '')}</textarea>${narrFaces(sh, sh.id + 'o', under)}</label></div>` : ''}
+      ${tt ? `<div class="short-fields"><label class="small-text">Your ending to record (how the case ended: charges, verdict, sentence)<textarea data-sf="outro" rows="4" placeholder="How the case ended">${X.esc(sh.outro || '')}</textarea>${(sh.outroMedia || []).length ? '' : narrFaces(sh, sh.id + 'o', under)}</label>
+        ${ownBlock(sh, sh.outroMedia, 'outroMedia', 'Your photos or videos instead of the footage under the ending', 'Shown while you say the ending, in place of the footage. Videos play quietly under your voice.', casePhotos)}</div>` : ''}
       <details class="seg-vis short-media" ${(sh.endMedia || []).length ? 'open' : ''}><summary>Photos or videos at the end${(sh.endMedia || []).length ? ` (${sh.endMedia.length})` : ''}</summary>
         ${stripHtml(sh.endMedia || [], sh.id + '|endMedia', casePhotos, 'Shown after the clip. Photos 3.5 seconds each; videos play with their sound.', 0)}
       </details>
@@ -218,7 +232,7 @@ export function renderShorts() {
   }).join('');
   $('shortsNote').textContent = list.length ? `${list.length} Short${list.length === 1 ? '' : 's'}.` : '';
   $('shortsIntros').classList.toggle('hidden', !list.some(x => !isTT(x)));
-  fillThumbs($('shortsList'), list.flatMap(sh => [...(sh.startMedia || []), ...(sh.endMedia || [])]));
+  fillThumbs($('shortsList'), list.flatMap(allMedia));
 }
 
 // ---------- intros to record ----------
@@ -266,6 +280,15 @@ function stripOf(el) {
   const [id, field] = box.dataset.scope.split('|');
   const sh = shorts(X.cur()).find(x => x.id === id);
   if (!sh) return null;
+  // a clip's own list: "clip:<id>" replaces its picture, "setup:<id>" the footage under the narration before it
+  const m = /^(clip|setup):(.+)$/.exec(field);
+  if (m) {
+    const k = sh.clips.find(x => x.id === m[2]);
+    if (!k) return null;
+    const key = m[1] === 'clip' ? 'media' : 'setupMedia';
+    k[key] = k[key] || [];
+    return { sh, items: k[key], box };
+  }
   sh[field] = sh[field] || [];
   return { sh, items: sh[field], box };
 }

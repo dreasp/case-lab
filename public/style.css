@@ -589,3 +589,4 @@ input[type=range] { padding: 0; accent-color: var(--gold); }
 .sc-narrfaces { align-self: flex-start; margin-top: 4px; }
 #fdList li.fd-away { opacity: .7; }
 #fdList .fd-note { color: #ffcf66; margin-top: 2px; }
+.short-owns { display: grid; gap: 4px; margin: 6px 0; }
