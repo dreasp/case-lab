@@ -303,12 +303,22 @@ const covers = (tr, a, b) => tr.pts.some(p => p[0] <= a + 1.2) && tr.pts.some(p 
 
 // Follows people from where they were last seen into the stretch a..b of the file (their points
 // there are replaced). tick(seconds) reports progress.
-async function followRange(f, who, a, b, tick) {
+// seed: the clip this stretch leads into ({ side: 'end', clip: [a, b] }) or follows ({ side: 'start' }):
+// the person is then followed from their face in that clip only, never from points somewhere else
+// in the file (which may be on the wrong person).
+async function followRange(f, who, a, b, tick, seed) {
   const step = F.coarse ? 1 : STEP;
   // where each person was seen nearest to this stretch, and what they looked like there
   const st = [];
   for (const tr of who) {
-    const near = tr.pts.reduce((x, p) => (Math.min(Math.abs(p[0] - a), Math.abs(p[0] - b)) < Math.min(Math.abs(x[0] - a), Math.abs(x[0] - b)) ? p : x));
+    const inClip = seed ? tr.pts.filter(p => p[0] >= seed.clip[0] - 0.01 && p[0] <= seed.clip[1] + 0.01) : [];
+    const edge = seed && seed.side === 'end' ? b : a;
+    const pool = inClip.length ? inClip : tr.pts.filter(p => p[0] < a - 0.01 || p[0] > b + 0.01);
+    const list = pool.length ? pool : tr.pts;
+    const near = list.reduce((x, p) => {
+      const d = q => (inClip.length ? Math.abs(q[0] - edge) : Math.min(Math.abs(q[0] - a), Math.abs(q[0] - b)));
+      return d(p) < d(x) ? p : x;
+    });
     st.push({ tr, box: near.slice(1), pts: [], lost: 0, tpl: null, src: near[0] });
   }
   // Go from where they were last seen: a stretch right before a clip (the footage under a narration
@@ -375,6 +385,48 @@ async function followRange(f, who, a, b, tick) {
   return st.map(x => ({ tr: x.tr, found: x.pts.length }));
 }
 
+// The clip that this stretch of footage leads into (narration before a clip) or comes right after
+function seedOf(f, a, b) {
+  const used = X.footageRanges ? X.footageRanges(f) : [];
+  const clips = used.filter(r => r.kind === 'clip');
+  if (clips.some(r => Math.abs(r.a - a) < 0.3 && Math.abs(r.b - b) < 0.3)) return null; // this is a clip itself
+  const next = clips.find(r => Math.abs(r.a - b) < 0.6);
+  if (next) return { side: 'end', clip: [next.a, next.b] };
+  const prev = clips.find(r => Math.abs(r.b - a) < 0.6);
+  if (prev) return { side: 'start', clip: [prev.a, prev.b] };
+  return null;
+}
+const inClip = (tr, seed) => seed && tr.pts.some(p => p[0] >= seed.clip[0] - 0.01 && p[0] <= seed.clip[1] + 0.01);
+
+// Narration footage: blurs the same people as the clip next to it, following each of them from
+// their face in that clip (their old points in this stretch are replaced)
+async function fromClip() {
+  if (!F || !F.seed || F.busy) return;
+  const data = faces(F.f);
+  const [ca, cb] = F.seed.clip;
+  const people = data.tracks.filter(tr => inClip(tr, F.seed) && blurOn(data, tr.id, ca, cb));
+  if (!people.length) return status('Nobody is blurred in the clip next to this part yet. Blur them there first (Blur faces on the clip), then click this again.');
+  stopFlag = false;
+  busy(true);
+  let found = [];
+  try {
+    await detector();
+    const len = Math.max(0.1, F.b - F.a);
+    let done = 0;
+    found = await followRange(F.f, people, F.a, F.b, step => { done += step; status(`Following ${people.length === 1 ? 'them' : 'these ' + people.length + ' people'} from the clip into this part… ${Math.min(99, Math.round(done / len * 100))}%`); }, F.seed);
+    for (const tr of people) setBlur(data, tr, F.a, F.b, true);
+    await X.save();
+    const lost = found.filter(x => !x.found).map(x => x.tr.name || 'someone');
+    status(lost.length ? `Done, but ${lost.join(', ')} couldn't be followed here: draw a box around their face.` : 'Done: the same people as in the clip are blurred here. Move the slider to check.');
+  } catch (e) {
+    status(e.message === 'Stopped' ? 'Stopped.' : 'Stopped: ' + e.message);
+  } finally {
+    try { await openSource(F.f, F.a, F.b); } catch (e) { /* the dialog may be closed */ }
+    busy(false);
+    if (F) { renderList(); show(+$('fdTime').value); }
+  }
+}
+
 async function blurEverywhere() {
   const { f } = F;
   const data = faces(f);
@@ -397,10 +449,11 @@ async function blurEverywhere() {
   try {
     await detector();
     for (const [a, b] of todo) {
+      const sd = seedOf(f, a + 0.5, b - 0.5);
       await followRange(f, people.filter(tr => !covers(tr, a, b)), a, b, step => {
         done += step;
         status(`Blurring them in the other parts that use this file… ${Math.min(99, Math.round(done / total * 100))}%`);
-      });
+      }, sd && people.some(tr => inClip(tr, sd)) ? sd : null);
       await X.save();
     }
     for (const tr of people) data.blur[tr.id] = true;
@@ -457,7 +510,7 @@ function cleanBlur(data) { const ids = new Set(data.tracks.map(t => t.id)); for 
 const status = t => { $('fdStatus').textContent = t; };
 function busy(on) {
   F.busy = on;
-  $('fdScan').disabled = on; $('fdAll').disabled = on; $('fdStop').classList.toggle('hidden', !on); $('fdTime').disabled = on;
+  $('fdScan').disabled = on; $('fdAll').disabled = on; $('fdFromClip').disabled = on; $('fdStop').classList.toggle('hidden', !on); $('fdTime').disabled = on;
 }
 
 // How many people are blurred somewhere in a..b of the file
@@ -484,6 +537,9 @@ export async function openFaces(f, a, b) {
   if (!f || f.type !== 'video') return;
   const pad = 0; a = Math.max(0, a - pad); b = Math.min(f.duration || b, b + pad);
   F = { f, a, b, urls: [], offset: 0, src: null };
+  try { F.seed = seedOf(f, a, b); } catch (e) { F.seed = null; }
+  $('fdFromClip').classList.toggle('hidden', !F.seed);
+  if (F.seed) $('fdFromClip').textContent = F.seed.side === 'end' ? 'Blur the same people as the clip after this' : 'Blur the same people as the clip before this';
   $('fdTitle').textContent = `Blur faces · ${f.path || f.name}`;
   $('fdTime').min = a; $('fdTime').max = b; $('fdTime').step = 0.1; $('fdTime').value = a;
   $('fdList').innerHTML = '';
@@ -555,6 +611,7 @@ function wire() {
   $('faceDialog').addEventListener('cancel', e => { e.preventDefault(); closeFaces(); });
   $('fdScan').addEventListener('click', scan);
   $('fdAll').addEventListener('click', blurEverywhere);
+  $('fdFromClip').addEventListener('click', fromClip);
   $('fdStop').addEventListener('click', () => { stopFlag = true; });
   let showing = null;
   $('fdTime').addEventListener('input', () => {
@@ -574,7 +631,8 @@ function wire() {
     const on = e.target.checked;
     // someone found in another part (the clip next to this narration, say) has no face boxes here
     // yet: follow them into this part first, or the tick blurs nothing
-    if (on && !covers(tr, F.a, F.b)) {
+    const seed = inClip(tr, F.seed) ? F.seed : null;
+    if (on && (seed || !covers(tr, F.a, F.b))) {
       const name = tr.name || 'this person';
       stopFlag = false;
       busy(true);
@@ -584,7 +642,7 @@ function wire() {
         await detector();
         const len = Math.max(0.1, F.b - F.a);
         let done = 0;
-        const r = await followRange(F.f, [tr], F.a, F.b, step => { done += step; status(`Looking for ${name} in this part… ${Math.min(99, Math.round(done / len * 100))}%`); });
+        const r = await followRange(F.f, [tr], F.a, F.b, step => { done += step; status(`Looking for ${name} in this part… ${Math.min(99, Math.round(done / len * 100))}%`); }, seed);
         found = r[0] ? r[0].found : 0;
       } catch (err) {
         failed = true;
