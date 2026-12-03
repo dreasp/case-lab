@@ -43,15 +43,19 @@ export async function refreshSocial() {
   await Promise.all([refreshStatus(), refreshPosts()]);
 }
 async function refreshStatus() {
+  const was = JSON.stringify(status);
   try { status = await X.api('social/status'); } catch (e) { status = null; }
   renderAccounts();
-  X.rerender();
+  // redraw the Shorts only when something changed (this runs every time the window gets focus,
+  // including when a file picker closes)
+  if (JSON.stringify(status) !== was) X.rerender();
 }
 async function refreshPosts() {
   const c = X.cur();
   if (!c) return;
+  const was = JSON.stringify(posts) + postsFor;
   try { posts = (await X.api('social/posts?project=' + encodeURIComponent(c.id))).posts || []; postsFor = c.id; } catch (e) { posts = []; }
-  X.rerender();
+  if (JSON.stringify(posts) + postsFor !== was) X.rerender();
   // keep the list fresh while something is uploading
   clearTimeout(pollTimer);
   if (posts.some(p => p.status === 'queued' || p.status === 'posting')) pollTimer = setTimeout(() => { if (!$('ctab-shorts').classList.contains('hidden')) refreshPosts(); }, 8000);

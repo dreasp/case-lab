@@ -232,6 +232,7 @@ export function renderShorts() {
   }).join('');
   $('shortsNote').textContent = list.length ? `${list.length} Short${list.length === 1 ? '' : 's'}.` : '';
   $('shortsIntros').classList.toggle('hidden', !list.some(x => !isTT(x)));
+  for (const inp of $('shortsList').querySelectorAll('input[type=file][data-media-add], input[type=file][data-media-replace]')) inp.onchange = onMedia;
   fillThumbs($('shortsList'), list.flatMap(allMedia));
 }
 
@@ -293,6 +294,46 @@ function stripOf(el) {
   return { sh, items: sh[field], box };
 }
 
+// Adding photos or videos. The file inputs get this handler directly (not through the list), so a
+// file still arrives if the list was redrawn while the file picker was open.
+async function onMedia(e) {
+  if (e.target.dataset.busy) return;
+  e.target.dataset.busy = '1';
+  try {
+    const st = stripOf(e.target);
+      if (!st) return;
+      const c = X.cur();
+      const statusEl = st.box.querySelector('[data-status]');
+      const onStatus = t => { if (statusEl) statusEl.textContent = t; };
+      if (e.target.matches('[data-media-replace]')) {
+        const files = [...e.target.files]; e.target.value = '';
+        const k = st.items.findIndex(x => x.id === e.target.dataset.mediaReplace);
+        if (!files.length || k < 0) return;
+        onStatus('Adding…');
+        const { items, skipped } = await addFiles(c.id, files, onStatus);
+        if (items[0]) st.items[k] = items[0];
+        if (skipped.length) alert(`This could not be used: ${skipped.join(', ')}`);
+      } else if (e.target.matches('[data-media-add]')) {
+        const files = [...e.target.files]; e.target.value = '';
+        onStatus('Adding…');
+        const { items, skipped } = await addFiles(c.id, files, onStatus);
+        st.items.push(...items);
+        if (skipped.length) alert(`These were skipped (photos: JPG, PNG, WEBP; videos: MP4, MOV): ${skipped.join(', ')}`);
+      } else {
+        const f = X.fileById(e.target.value); e.target.value = '';
+        if (f) st.items.push(casePhotoItem(f));
+      }
+      st.sh.edited = true;
+      await X.save();
+      renderShorts();
+
+  } catch (err) {
+    alert('Adding it failed: ' + err.message);
+  } finally {
+    delete e.target.dataset.busy;
+  }
+}
+
 function wire() {
   $('shortsIntros').addEventListener('click', writeIntros);
   $('shortsTikTok').addEventListener('click', makeTikTok);
@@ -302,33 +343,7 @@ function wire() {
       if (f && await applyLineEdit(e, f)) renderShorts();
       return;
     }
-    if (!e.target.matches('[data-media-add], [data-case-photo], [data-media-replace]')) return;
-    const st = stripOf(e.target);
-    if (!st) return;
-    const c = X.cur();
-    const statusEl = st.box.querySelector('[data-status]');
-    const onStatus = t => { if (statusEl) statusEl.textContent = t; };
-    if (e.target.matches('[data-media-replace]')) {
-      const files = [...e.target.files]; e.target.value = '';
-      const k = st.items.findIndex(x => x.id === e.target.dataset.mediaReplace);
-      if (!files.length || k < 0) return;
-      onStatus('Adding…');
-      const { items, skipped } = await addFiles(c.id, files, onStatus);
-      if (items[0]) st.items[k] = items[0];
-      if (skipped.length) alert(`This could not be used: ${skipped.join(', ')}`);
-    } else if (e.target.matches('[data-media-add]')) {
-      const files = [...e.target.files]; e.target.value = '';
-      onStatus('Adding…');
-      const { items, skipped } = await addFiles(c.id, files, onStatus);
-      st.items.push(...items);
-      if (skipped.length) alert(`These were skipped (photos: JPG, PNG, WEBP; videos: MP4, MOV): ${skipped.join(', ')}`);
-    } else {
-      const f = X.fileById(e.target.value); e.target.value = '';
-      if (f) st.items.push(casePhotoItem(f));
-    }
-    st.sh.edited = true;
-    await X.save();
-    renderShorts();
+    if (e.target.matches('[data-case-photo]')) return onMedia(e);
   }, true);
   $('shortsList').addEventListener('click', async e => {
     if (e.target.closest('[data-tl="split"], [data-tl="del"], [data-tl="priv"], [data-tl="unpriv"], [data-tl="translate"], [data-tl="untr"]')) {
