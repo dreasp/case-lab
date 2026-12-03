@@ -191,6 +191,28 @@ async function scan() {
       status(`Looking for faces… ${Math.round((k + 1) / times.length * 100)}% · ${found.filter(x => x.pts.length >= 2).length} found so far`);
       if (k % 4 === 0) drawFrame(c, t);
     }
+    // Someone who turns away or is hidden for a few seconds comes back as a "new" face: join them
+    // to the face that was last seen in the same spot, so one tick blurs them through the whole clip
+    found.sort((x, y) => x.pts[0][0] - y.pts[0][0]);
+    for (let i = 0; i < found.length; i++) {
+      const A = found[i];
+      for (let j = i + 1; j < found.length; j++) {
+        const B = found[j];
+        const ea = A.pts[A.pts.length - 1], sb = B.pts[0];
+        const gap = sb[0] - ea[0];
+        if (gap <= 0 || gap > 20) continue;
+        const size = Math.max(ea[3], ea[4], sb[3], sb[4]);
+        const dist = Math.hypot((ea[1] + ea[3] / 2) - (sb[1] + sb[3] / 2), (ea[2] + ea[4] / 2) - (sb[2] + sb[4] / 2)) / size;
+        const ratio = (sb[3] * sb[4]) / Math.max(1e-6, ea[3] * ea[4]);
+        if (dist > 1.1 || ratio < 0.4 || ratio > 2.5) continue;
+        // nobody else is in that spot in between
+        if (found.some(C => C !== A && C !== B && C.pts.some(q => q[0] > ea[0] && q[0] < sb[0] && Math.hypot((q[1] + q[3] / 2) - (sb[1] + sb[3] / 2), (q[2] + q[4] / 2) - (sb[2] + sb[4] / 2)) / size < 0.8))) continue;
+        A.pts.push(...B.pts);
+        if (B.best > A.best) { A.best = B.best; A.thumb = B.thumb; }
+        found.splice(j, 1);
+        j = i; // look again from the new end
+      }
+    }
     const keep = found.filter(x => x.pts.length >= Math.min(3, times.length)).sort((x, y) => y.pts.length - x.pts.length).slice(0, 12);
     // replaces faces found earlier in this part of the file (faces you drew stay)
     const data = faces(f);
@@ -595,10 +617,22 @@ function renderList() {
   if (!F) return;
   const data = faces(F.f);
   const here = tr => tr.pts.some(p => p[0] >= F.a - 0.01 && p[0] <= F.b + 0.01);
+  // stretches of this part where a ticked person has no face found (so no blur)
+  const holes = tr => {
+    if (!blurOn(data, tr.id, F.a, F.b)) return [];
+    const out = [];
+    let at = F.a;
+    for (let t = F.a; t <= F.b + 0.001; t += 0.5) {
+      const on = CaseDraw.faceBoxesAt({ tracks: [{ pts: tr.pts }] }, t).length > 0;
+      if (on) { if (t - at >= 1.5) out.push([at, t]); at = t + 0.5; }
+    }
+    if (F.b - at >= 1.5) out.push([at, F.b]);
+    return out;
+  };
   const order = data.tracks.map((tr, i) => ({ tr, i })).sort((x, y) => (here(y.tr) - here(x.tr)) || x.i - y.i);
   $('fdList').innerHTML = data.tracks.length ? order.map(({ tr, i }) => `<li data-id="${tr.id}" class="${here(tr) ? '' : 'fd-away'}">
       <img src="${tr.thumb || ''}" alt="" style="border-color:${COLORS[i % COLORS.length]}">
-      <div><b>${i + 1}.</b> <input data-fd="name" value="${X.esc(tr.name || 'Person ' + (i + 1))}"><div class="muted small-text">${tr.manual ? 'drawn by you' : 'found automatically'} · ${X.fmtH(tr.pts[0][0])} to ${X.fmtH(tr.pts[tr.pts.length - 1][0])}</div>${here(tr) ? '' : '<div class="small-text fd-note">Not in this part yet: ticking Blur here looks for them in it</div>'}</div>
+      <div><b>${i + 1}.</b> <input data-fd="name" value="${X.esc(tr.name || 'Person ' + (i + 1))}"><div class="muted small-text">${tr.manual ? 'drawn by you' : 'found automatically'} · ${X.fmtH(tr.pts[0][0])} to ${X.fmtH(tr.pts[tr.pts.length - 1][0])}</div>${here(tr) ? '' : '<div class="small-text fd-note">Not in this part yet: ticking Blur here looks for them in it</div>'}${here(tr) && holes(tr).length ? `<div class="small-text fd-note">Not blurred ${holes(tr).map(([x, y]) => X.fmtH(x) + ' to ' + X.fmtH(y)).join(', ')} (their face was lost there): drag the slider there and draw a box around their face</div>` : ''}</div>
       <label class="fd-blur" title="Blur this person in this clip (the other parts keep their own setting)"><input type="checkbox" data-fd="blur" ${blurOn(data, tr.id, F.a, F.b) ? 'checked' : ''}> Blur here</label>
       <button class="btn ghost small" data-fd="go" type="button" title="Show this face">Show</button>
       ${tr.pts.some(p => p[0] >= F.a - 0.01 && p[0] <= F.b + 0.01) && tr.pts.some(p => p[0] < F.a - 0.01 || p[0] > F.b + 0.01) ? '<button class="btn ghost small" data-fd="cut" type="button" title="The blur follows the wrong face in this clip: take this person out of this clip only (they stay blurred in the other parts). Then click Find faces and tick the right face.">Not in this clip</button>' : ''}

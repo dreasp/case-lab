@@ -188,7 +188,7 @@
   // ---------- blurring faces ----------
   // faces = { tracks: [{ id, pts: [[t, x, y, w, h], ...] }] } with x/y/w/h as shares of the picture
   // (0..1) and t in seconds of the file. Returns the boxes to blur at file time t.
-  const HOLD = 0.7, GAP = 3;
+  const HOLD = 0.7, GAP = 3, LONG = 15;
   function faceBoxesAt(faces, t) {
     const out = [];
     if (!faces || !faces.tracks) return out;
@@ -201,7 +201,12 @@
       while (i < p.length - 1 && p[i + 1][0] <= t) i++;
       const a = p[i], b = p[i + 1];
       if (t <= a[0] || !b) { if (Math.abs(t - a[0]) <= HOLD || (b && b[0] - a[0] <= GAP)) out.push(a.slice(1)); continue; }
-      if (b[0] - a[0] > GAP) { if (t - a[0] <= HOLD) out.push(a.slice(1)); else if (b[0] - t <= HOLD) out.push(b.slice(1)); continue; }
+      // a longer gap (the face was lost for a while): keep blurring between the two spots if they're
+      // close together (the person most likely stayed where they were); better too much blur than a face showing
+      if (b[0] - a[0] > GAP) {
+        const near = b[0] - a[0] <= LONG && Math.hypot((a[1] + a[3] / 2) - (b[1] + b[3] / 2), (a[2] + a[4] / 2) - (b[2] + b[4] / 2)) <= 1.2 * Math.max(a[3], a[4], b[3], b[4]);
+        if (!near) { if (t - a[0] <= HOLD) out.push(a.slice(1)); else if (b[0] - t <= HOLD) out.push(b.slice(1)); continue; }
+      }
       const k = (t - a[0]) / (b[0] - a[0]);
       const box = [1, 2, 3, 4].map(j => a[j] + (b[j] - a[j]) * k);
       // between two checks the face may not move in a straight line (a shaky bodycam): the blur
