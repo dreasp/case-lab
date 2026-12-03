@@ -196,7 +196,7 @@
       const p = tr.pts;
       if (!p || !p.length || t < p[0][0] - HOLD || t > p[p.length - 1][0] + HOLD) continue;
       // blurred only in some clips of this file
-      if (tr.on && !tr.on.some(([a, b]) => t >= a - 0.05 && t <= b + 0.05)) continue;
+      if (tr.on && !tr.on.some(([a, b]) => t >= a - 0.05 && t < b)) continue;
       let i = 0;
       while (i < p.length - 1 && p[i + 1][0] <= t) i++;
       const a = p[i], b = p[i + 1];

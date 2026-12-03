@@ -587,3 +587,5 @@ input[type=range] { padding: 0; accent-color: var(--gold); }
 .script-head [data-words] { margin-left: auto; }
 .scripts-dialog .swap-head { align-items: flex-start; }
 .sc-narrfaces { align-self: flex-start; margin-top: 4px; }
+#fdList li.fd-away { opacity: .7; }
+#fdList .fd-note { color: #ffcf66; margin-top: 2px; }
