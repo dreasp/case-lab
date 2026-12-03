@@ -54,7 +54,7 @@
           <label class="field">Format
             <select id="formatInput">
               <option value="16:9">16:9 · Long form (YouTube video)</option>
-              <option value="9:16">9:16 · Short (YouTube Shorts)</option>
+              <option value="9:16">9:16 · Short (YouTube Shorts or TikTok)</option>
             </select>
           </label>
           <div class="drops">
@@ -99,6 +99,7 @@
                 <button data-look="big" type="button">Blurred background</button>
                 <button data-look="fill" type="button">Fill the screen</button>
               </div>
+              <button id="shortScriptsBtn" class="btn small" type="button" title="Scripts for a YouTube Short and a TikTok, written from this video's script">Short and TikTok scripts</button>
               <button id="deleteProject" class="btn ghost small">Delete project</button>
             </div>
           </div>
@@ -347,7 +348,7 @@
             </div>
             <section class="fin-card">
               <h3>1. Your narration</h3>
-              <p class="muted small-text">On the Story tab, click "Copy narration" and paste it into ElevenLabs as one script. Download the audio and upload it here: the app finds where each narration part starts and ends (word timing, about 4 cents for 10 minutes). You can listen to each part and nudge its start or end.</p>
+              <p id="finNarrHow" class="muted small-text">On the Story tab, click "Copy narration" and paste it into ElevenLabs as one script. Download the audio and upload it here: the app finds where each narration part starts and ends (word timing, about 4 cents for 10 minutes). You can listen to each part and nudge its start or end.</p>
               <div class="case-actions">
                 <label class="btn">Upload narration audio<input id="narrFile" type="file" accept="audio/*,.mp3,.wav,.m4a" hidden></label>
                 <span id="narrInfo" class="muted small-text"></span>
@@ -400,11 +401,13 @@
           <div id="ctab-shorts" class="hidden">
             <section class="fin-card">
               <h3>Shorts from this case</h3>
-              <p class="muted small-text">The app looks through the analysis it already has (no AI, no cost, nothing uploaded again) and suggests the strongest 30 to 60 second moments. Adjust each one, add an intro if you like (you record it yourself), then preview and export it as a 9:16 Short.</p>
+              <p class="muted small-text"><strong>YouTube Shorts:</strong> the app looks through the analysis it already has (no AI, no cost, nothing uploaded again) and suggests the strongest 30 to 60 second moments, each a teaser that sends viewers to the full video. <strong>TikTok:</strong> one video of about 2 minutes that tells the whole case on its own, with the full script for you to record. Then preview and export each one as 9:16.</p>
               <div class="case-actions">
                 <button id="shortsFind" class="btn primary" type="button">Find Shorts moments</button>
                 <button id="shortsIntros" class="btn hidden" type="button" title="Gemini writes the intro and the ending for each Short (about 1 cent in total). You can edit them.">Write narration scripts</button>
-                <label class="small-text muted">How many <select id="shortsCount"><option>3</option><option selected>5</option><option>8</option></select></label>
+                <button id="shortsTikTok" class="btn" type="button" title="Gemini picks the key footage and writes the full narration for one TikTok that tells the whole case (about 1 cent)">Make a TikTok of the whole case</button>
+                <label class="small-text muted">TikTok length <select id="tiktokLen"><option value="100">About 1.5 min</option><option value="150" selected>About 2.5 min</option><option value="180">About 3 min</option></select></label>
+                <label class="small-text muted">How many Shorts <select id="shortsCount"><option>3</option><option selected>5</option><option>8</option></select></label>
                 <span id="shortsNote" class="muted small-text"></span>
               </div>
               <div id="socialAccounts" class="social-accounts"></div>
@@ -455,6 +458,19 @@
       </section>
     </main>
   </div>
+
+  <!-- Short and TikTok scripts (B-roll builder) -->
+  <dialog id="scriptsDialog" class="swap scripts-dialog">
+    <div class="swap-head">
+      <div>
+        <h3>Short and TikTok scripts</h3>
+        <p class="muted small-text">Written from this video's script. The YouTube Short is a teaser that sends viewers to the full video; the TikTok tells the whole case on its own. Edit them here, copy one into ElevenLabs, then start a 9:16 project with it and drop in the narration.</p>
+      </div>
+      <button id="scriptsClose" class="btn ghost small" type="button">Close</button>
+    </div>
+    <div class="case-actions"><button id="scriptsWrite" class="btn primary" type="button">Write the scripts</button><span id="scriptsStatus" class="muted small-text">Gemini, well under 1 cent.</span></div>
+    <div id="scriptsBody" class="scripts-body"></div>
+  </dialog>
 
   <!-- Swap dialog -->
   <dialog id="swapDialog" class="swap">

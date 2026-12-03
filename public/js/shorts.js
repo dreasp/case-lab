@@ -6,7 +6,7 @@
 // start, end, label }], frame: { mode: 'big' | 'fill' }, narr }]. A Short is built and exported in
 // the Final video tab like the long video (see shortView in footage.js).
 
-import { wholeSentences } from './story.js';
+import { wholeSentences, snap, label, usableFiles } from './story.js';
 import { addFiles, casePhotoItem, stripHtml, fillThumbs, openTrim } from './media.js';
 import { linesBetween, linesHtml, applyLineEdit } from './lines.js';
 import { initSocial, postHtml, wireSocialList, refreshSocial } from './social.js';
@@ -27,12 +27,15 @@ export function initShorts(helpers) {
 export { refreshSocial };
 
 const MIN = 30, MAX = 60;
+// a TikTok tells the whole case: over 1 minute (TikTok only pays on those) and up to about 3
+const TT_MIN = 61, TT_MAX = 200;
+const isTT = sh => sh.platform === 'tiktok';
 const KIND = { reveal: 3, emotional: 2.5, action: 2, dialogue: 1.5, context: 0 };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const shorts = c => (c.shorts = c.shorts || []);
 const mediaLen = list => (list || []).reduce((d, it) => d + (it.kind === 'video' ? (it.len || 5) : 3.5), 0);
 const spoken = t => ((t || '').trim() ? t.trim().split(/\s+/).length / 2.6 + 0.8 : 0);
-const lengthOf = sh => sh.clips.reduce((n, k) => n + Math.max(0, k.end - k.start), 0) + spoken(sh.intro) + spoken(sh.outro)
+const lengthOf = sh => sh.clips.reduce((n, k) => n + Math.max(0, k.end - k.start) + spoken(k.setup), 0) + spoken(sh.intro) + spoken(sh.outro)
   + mediaLen(sh.startMedia) + mediaLen(sh.endMedia);
 const editLines = new Set();
 
@@ -96,6 +99,51 @@ async function findMoments(c, count) {
   return picked.map(({ from, ...sh }) => sh);
 }
 
+// Everything she records, in the order it plays (one audio file; the app finds each part)
+const scriptParts = sh => [sh.intro, ...(isTT(sh) ? sh.clips.map(k => k.setup) : []), sh.outro].map(x => (x || '').trim()).filter(Boolean);
+
+// ---------- TikTok: the whole case in one video ----------
+async function makeTikTok() {
+  const c = X.cur();
+  if (!c) return;
+  const files = usableFiles(c).filter(f => f.status === 'done' || f.analysis);
+  if (!files.length) return alert('Analyze the videos and audio first (Files tab).');
+  if (!c.master) return alert('Build the case research first (Research tab). The TikTok is built from it.');
+  const old = shorts(c).filter(isTT);
+  if (old.length && !confirm(`This case already has ${old.length === 1 ? 'a TikTok' : old.length + ' TikToks'}. Make another one? (The current one stays; delete it if you don't need it.)`)) return;
+  const b = $('shortsTikTok');
+  b.disabled = true; b.textContent = 'Writing the TikTok…';
+  $('shortsNote').textContent = 'Picking the footage and writing the full script. This takes about 30 seconds.';
+  try {
+    const sens = (f, m) => ((f.analysis.sensitive || []).some(x => x.start < m.end && x.end > m.start));
+    const segs = (c.story && c.story.segments) || [];
+    const storyText = segs.filter(x => !x.hidden).map(x => x.type === 'narration' ? x.text : x.setup || '').filter(Boolean).join('\n');
+    const r = await X.api('case/tiktok', {
+      title: c.title, context: X.contextText(c), targetSec: +$('tiktokLen').value || 150, story: storyText,
+      research: { overview: c.master.overview, story_beats: (c.master.story_beats || []).map(x => ({ title: x.title, description: x.description })) },
+      files: files.map(f => ({
+        id: f.id, name: label(f), type: f.type, duration: f.duration, camera: f.analysis.camera, speakers: X.speakerMap(f), summary: f.analysis.summary,
+        moments: (f.analysis.moments || []).map(m => ({ start: m.start, end: m.end, importance: m.importance, title: m.title, description: m.description, quote: m.quote, sensitive: sens(f, m) })),
+      })),
+    });
+    const res = r.result || {};
+    const sh = {
+      id: uid(), platform: 'tiktok',
+      title: res.title || `${c.title} (TikTok)`,
+      why: 'TikTok: tells the whole case on its own, no need to go to YouTube.',
+      notes: res.notes || [],
+      hook: res.hook || '', intro: res.intro || '', outro: res.outro || '',
+      clips: res.clips.map(k => snap(X.fileById(k.file), { id: uid(), type: 'clip', file: k.file, start: k.start, end: k.end, label: k.label || '', setup: k.setup || '' })),
+      frame: { mode: 'big' }, narr: {}, postTo: { tiktok: true }, edited: true,
+    };
+    c.shorts = [sh, ...shorts(c)];
+    await X.save();
+    renderShorts();
+    if (X.refreshUsage) X.refreshUsage();
+  } catch (e) { alert('Making the TikTok failed: ' + e.message); }
+  finally { b.disabled = false; b.textContent = 'Make a TikTok of the whole case'; $('shortsNote').textContent = ''; }
+}
+
 // ---------- the list ----------
 export function renderShorts() {
   const c = X.cur();
@@ -104,28 +152,37 @@ export function renderShorts() {
   const casePhotos = c.files.filter(f => f.type === 'photo');
   $('shortsList').innerHTML = list.map((sh, i) => {
     const len = lengthOf(sh);
-    const ok = len >= MIN && len <= MAX;
-    return `<li class="short-card" data-sh="${sh.id}">
+    const tt = isTT(sh);
+    const [lo, hi] = tt ? [TT_MIN, TT_MAX] : [MIN, MAX];
+    const ok = len >= lo && len <= hi;
+    const n = tt ? list.filter(isTT).indexOf(sh) + 1 : list.filter(x => !isTT(x)).indexOf(sh) + 1;
+    const words = scriptParts(sh).join(' ').split(/\s+/).filter(Boolean).length;
+    return `<li class="short-card${tt ? ' tiktok' : ''}" data-sh="${sh.id}">
       <div class="short-head">
-        <span class="mono muted">Short ${i + 1}</span>
+        <span class="short-pf ${tt ? 'tt' : 'yt'}">${tt ? 'TikTok' : 'YouTube Short'} ${n}</span>
         <input data-sf="title" value="${X.esc(sh.title || '')}" aria-label="Title">
-        <span class="short-len ${ok ? 'ok' : 'bad'}" title="Shorts should be 30 to 60 seconds">${X.fmtH(len)}${ok ? '' : len < MIN ? ' · too short' : ' · too long'}</span>
+        <span class="short-len ${ok ? 'ok' : 'bad'}" title="${tt ? 'TikToks: over 1 minute (TikTok only pays on those), up to about 3' : 'Shorts should be 30 to 60 seconds'}">${X.fmtH(len)}${ok ? '' : len < lo ? ' · too short' : ' · too long'}</span>
       </div>
       ${sh.why ? `<div class="short-why muted small-text">${X.esc(sh.why)}</div>` : ''}
+      ${(sh.notes || []).length ? `<div class="short-why small-text"><strong>Check before recording:</strong> ${X.esc(sh.notes.join(' · '))}</div>` : ''}
       <div class="short-fields">
         <label class="small-text">On-screen hook (first 4 seconds, top of the screen)<input data-sf="hook" value="${X.esc(sh.hook || '')}" placeholder="A short line that makes people stay"></label>
-        <label class="small-text">Your intro to record (plays first, over the footage with its sound off)<textarea data-sf="intro" rows="3" placeholder="${X.esc(sh.introDraft ? 'Idea: ' + sh.introDraft : 'Leave empty for footage only')}">${X.esc(sh.intro || '')}</textarea>
+        <label class="small-text">${tt ? 'Your opening to record (plays first; the first sentence is the spoken hook)' : 'Your intro to record (plays first, over the footage with its sound off)'}<textarea data-sf="intro" rows="3" placeholder="${X.esc(sh.introDraft ? 'Idea: ' + sh.introDraft : 'Leave empty for footage only')}">${X.esc(sh.intro || '')}</textarea>
         </label>
-        <label class="small-text">Your ending to record (plays after the clip, over the footage that follows with its sound off)<textarea data-sf="outro" rows="3" placeholder="What happened next, in 2 or 3 sentences">${X.esc(sh.outro || '')}</textarea></label>
+        ${tt ? '' : `<label class="small-text">Your ending to record (plays after the clip, over the footage that follows with its sound off)<textarea data-sf="outro" rows="3" placeholder="What happened next, in 2 or 3 sentences">${X.esc(sh.outro || '')}</textarea></label>`}
       </div>
-      ${(sh.intro || '').trim() || (sh.outro || '').trim() ? `<div class="short-rec small-text muted">Record the intro and the ending in one go (one audio file, with a short pause between them), then upload it in "Preview and export": the app finds where each part is. <button class="btn ghost small" data-sa="copy" type="button">Copy both to record</button></div>` : ''}
+      ${scriptParts(sh).length ? `<div class="short-rec small-text muted">${tt
+        ? `Full script: ${words} words, about ${X.fmtH(words / 2.6)} of narration. Record it all in one go (one audio file, a short pause between the parts), then upload it in "Preview and export": the app finds where each part is.`
+        : 'Record the intro and the ending in one go (one audio file, with a short pause between them), then upload it in "Preview and export": the app finds where each part is.'}
+        <button class="btn ghost small" data-sa="copy" type="button">${tt ? 'Copy the full script' : 'Copy both to record'}</button></div>` : ''}
       <details class="seg-vis short-media" ${(sh.startMedia || []).length ? 'open' : ''}><summary>Photos or videos at the start${(sh.startMedia || []).length ? ` (${sh.startMedia.length})` : ''}</summary>
         ${stripHtml(sh.startMedia || [], sh.id + '|startMedia', casePhotos, 'Shown first, before your intro. Photos 3.5 seconds each; videos play with their sound.', 0)}
       </details>
       ${sh.clips.map((k, j) => {
         const f = X.fileById(k.file);
-        return `<div class="short-clip" data-k="${j}">
-          <div class="sc-file muted">${X.esc(f ? f.path || f.name : 'missing file')}</div>
+        return `${tt ? `<label class="small-text sc-setup">Your narration before clip ${j + 1}<textarea data-skt="setup" data-k="${j}" rows="2" placeholder="Leave empty to go straight into the clip">${X.esc(k.setup || '')}</textarea></label>` : ''}
+        <div class="short-clip" data-k="${j}">
+          <div class="sc-file muted">${tt ? `<strong>Clip ${j + 1}${k.label ? ': ' + X.esc(k.label) : ''}</strong> · ` : ''}${X.esc(f ? f.path || f.name : 'missing file')}</div>
           Start <button class="btn ghost small" data-sa="nudge" data-edge="start" data-d="-5" type="button">−5s</button><button class="btn ghost small" data-sa="nudge" data-edge="start" data-d="-1" type="button">−1s</button>
           <input data-sk="start" value="${X.fmtH(k.start)}"><button class="btn ghost small" data-sa="nudge" data-edge="start" data-d="1" type="button">+1s</button><button class="btn ghost small" data-sa="nudge" data-edge="start" data-d="5" type="button">+5s</button>
           &nbsp; End <button class="btn ghost small" data-sa="nudge" data-edge="end" data-d="-5" type="button">−5s</button><button class="btn ghost small" data-sa="nudge" data-edge="end" data-d="-1" type="button">−1s</button>
@@ -137,6 +194,7 @@ export function renderShorts() {
           ${f && editLines.has(k.id) ? `<div class="tl-box short-lines" data-lines-for="${f.id}">${linesHtml(f, linesBetween(f, k.start, k.end))}</div>` : ''}
         </div>`;
       }).join('')}
+      ${tt ? `<div class="short-fields"><label class="small-text">Your ending to record (how the case ended: charges, verdict, sentence)<textarea data-sf="outro" rows="4" placeholder="How the case ended">${X.esc(sh.outro || '')}</textarea></label></div>` : ''}
       <details class="seg-vis short-media" ${(sh.endMedia || []).length ? 'open' : ''}><summary>Photos or videos at the end${(sh.endMedia || []).length ? ` (${sh.endMedia.length})` : ''}</summary>
         ${stripHtml(sh.endMedia || [], sh.id + '|endMedia', casePhotos, 'Shown after the clip. Photos 3.5 seconds each; videos play with their sound.', 0)}
       </details>
@@ -148,7 +206,7 @@ export function renderShorts() {
     </li>`;
   }).join('');
   $('shortsNote').textContent = list.length ? `${list.length} Short${list.length === 1 ? '' : 's'}.` : '';
-  $('shortsIntros').classList.toggle('hidden', !list.length);
+  $('shortsIntros').classList.toggle('hidden', !list.some(x => !isTT(x)));
   fillThumbs($('shortsList'), list.flatMap(sh => [...(sh.startMedia || []), ...(sh.endMedia || [])]));
 }
 
@@ -159,7 +217,7 @@ function clipText(f, a, b) {
 }
 async function writeIntros() {
   const c = X.cur();
-  const list = shorts(c);
+  const list = shorts(c).filter(sh => !isTT(sh));
   const todo = list.filter(sh => !(sh.intro || '').trim() || !(sh.outro || '').trim());
   const which = todo.length ? todo : list;
   if (!todo.length && !confirm('Every Short already has an intro and an ending. Write new ones for all of them? (Your current ones are replaced.)')) return;
@@ -203,6 +261,7 @@ function stripOf(el) {
 
 function wire() {
   $('shortsIntros').addEventListener('click', writeIntros);
+  $('shortsTikTok').addEventListener('click', makeTikTok);
   $('shortsList').addEventListener('change', async e => {
     if (e.target.closest('[data-tl]')) {
       const f = X.fileById(e.target.closest('[data-lines-for]').dataset.linesFor);
@@ -261,8 +320,8 @@ function wire() {
   $('shortsFind').addEventListener('click', async () => {
     const c = X.cur();
     if (!c) return;
-    const kept = shorts(c).filter(sh => sh.edited);
-    if (shorts(c).length > kept.length && !confirm(`Replace the suggested Shorts you haven't changed yet? (${kept.length} you edited stay.)`)) return;
+    const kept = shorts(c).filter(sh => sh.edited || isTT(sh));
+    if (shorts(c).length > kept.length && !confirm(`Replace the suggested Shorts you haven't changed yet? (The ones you edited and your TikToks stay.)`)) return;
     $('shortsFind').disabled = true; $('shortsNote').textContent = 'Looking through the moments…';
     try {
       const found = await findMoments(c, +$('shortsCount').value);
@@ -281,7 +340,13 @@ function wire() {
     return { sh, k: sh && row ? sh.clips[+row.dataset.k] : null };
   };
   list.addEventListener('input', e => {
-    const { sh } = at(e);
+    const { sh, k } = at(e);
+    if (sh && k && e.target.dataset.skt) {
+      k.setup = e.target.value; sh.edited = true;
+      clearTimeout(list._t); list._t = setTimeout(() => X.save(), 600);
+      e.target.closest('.short-card').querySelector('.short-len').textContent = X.fmtH(lengthOf(sh));
+      return;
+    }
     const f = e.target.dataset.sf;
     if (!sh || !f) return;
     sh[f] = e.target.value; sh.edited = true;
@@ -308,8 +373,9 @@ function wire() {
     const act = b.dataset.sa;
     if (act === 'open') return X.openShort(sh);
     if (act === 'copy') {
-      const text = [sh.intro, sh.outro].map(x => (x || '').trim()).filter(Boolean).join('\n\n');
-      try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy both to record'; }, 1500); } catch (e) { alert(text); }
+      const text = scriptParts(sh).join('\n\n');
+      const was = b.textContent;
+      try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; setTimeout(() => { b.textContent = was; }, 1500); } catch (e) { alert(text); }
       return;
     }
     if (act === 'delete') {

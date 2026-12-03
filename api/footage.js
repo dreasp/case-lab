@@ -572,29 +572,99 @@ Return JSON: { "intros": [ { "id": the short's id, "intro": the intro, "outro": 
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ---------- TikTok: the whole case in one 1.5 to 3 minute vertical video ----------
+// Unlike the YouTube Shorts (a teaser that sends people to the long video), a TikTok tells the
+// complete case: who, what happened, the key footage, and how it ended.
+router.post('/case/tiktok', async (req, res) => {
+  try {
+    const { title, context, research, files, story, targetSec = 150 } = req.body || {};
+    const target = Math.max(70, Math.min(180, Number(targetSec) || 150));
+    const fileText = (files || []).map(f => `=== FILE ${f.id}: ${f.name} (${f.type}, ${fmtT(f.duration || 0)} long${f.camera ? ', ' + f.camera : ''})
+Speakers: ${Object.entries(f.speakers || {}).map(([k, v]) => k + ' = ' + v).join(', ')}
+Summary: ${f.summary || ''}
+Moments:
+${(f.moments || []).filter(m => !m.sensitive).map(m => `- [${fmtT(m.start)} to ${fmtT(m.end)}] (${m.importance || '?'}/5) ${m.title}: ${m.description}${m.quote ? ` Quote: "${String(m.quote).slice(0, 200)}"` : ''}`).join('\n')}`).join('\n\n').slice(0, 300000);
+    const r = research || {};
+    const clipSec = Math.round(target * 0.4);
+    const words = Math.round((target - clipSec) * 2.6);
+    const prompt = `${STYLE}
+
+You are writing and cutting a TikTok for the true crime channel "Crime and Psyche": ONE vertical video of about ${target} seconds that tells this WHOLE case from start to finish, built from real footage (bodycam, interrogation, 911 calls) with the creator's narration between the clips.
+
+This is NOT a teaser. TikTok viewers will not go to YouTube, so the video must give them everything important: who the victim was, what happened, how police found out, the key evidence and moments, and how the case ended (charges, verdict, sentence, or where it stands now). Someone who watches only this video should understand the full case.
+
+CASE: ${title || ''}
+CASE CONTEXT (written by the creator, trust it over the footage analysis):
+"""${String(context || '').slice(0, 20000)}"""
+
+CASE RESEARCH:
+Overview: ${r.overview || ''}
+Story beats:
+${(r.story_beats || []).map((b, i) => `${i + 1}. ${b.title}: ${b.description}`).join('\n')}
+${story ? `\nTHE LONG-FORM VIDEO'S NARRATION (for the story arc; condense it, don't copy it):\n"""${String(story).slice(0, 8000)}"""\n` : ''}
+THE FOOTAGE (every time is from the start of that file):
+${fileText}
+
+Build the TikTok:
+- "hook": the on-screen text for the first seconds, under 60 characters. Makes people stay, never gory, no emojis.
+- "intro": the opening narration, 2 to 3 sentences. The FIRST sentence is the hook spoken aloud: a gripping, factual line that makes people stop scrolling. Then who, where and when (month and year).
+- "clips": 4 to 7 footage clips in the order things happened, each 6 to 20 seconds, about ${clipSec} seconds of footage in total. Pick the strongest moments where something important is said or happens. Start a little before the first line and end after the last line so nobody is cut off mid-sentence. Never anything graphic, and never a child's body or injuries.
+- Each clip's "setup": the narration recorded right BEFORE that clip, 1 to 3 sentences. It moves the story forward to this moment and tells what the viewer is about to see, so the clip makes sense on its own. Fit in the important facts the footage doesn't show (background, evidence found later, what relatives said).
+- "outro": 3 to 5 sentences after the last clip that tell how the case ended: the charges, the plea or verdict and the sentence, with dates, or where the case stands now if it isn't over. Then one closing line that honors the victim or ends on a reflective note. Do NOT tell viewers to go to YouTube or the channel for the full story.
+- All narration together: about ${words} words (the intro, every setup and the outro).
+- Victim-centered, factual and serious. Say "police say" or "alleged" for anything not proven in court; only state what the case context and research support. Full, flowing sentences written to be read aloud. Never use em dashes. Never use the word "fascinating".
+- Write every time as a string like "1:02:03" or "4:05", in the same style as above. Never as a number of seconds.
+- "title": a short name for this TikTok, for the editor.
+
+Return JSON:
+{ "title": "...", "hook": "...", "intro": "...",
+  "clips": [ { "file": file id, "start": "m:ss", "end": "m:ss", "label": short label, "setup": "..." } ],
+  "outro": "...",
+  "notes": [ anything the creator should check before recording, for example a fact the sources don't confirm ] }`;
+    const out = await generateJSON([{ text: prompt }], { temperature: 0.5 });
+    const clean = t => String(t || '').replace(/\s*[—–]\s*/g, ', ').trim();
+    const byId = Object.fromEntries((files || []).map(f => [String(f.id), f]));
+    const clips = [];
+    for (const k of (out && out.clips) || []) {
+      const f = k && byId[k.file];
+      if (!f) continue;
+      let start = parseTime(k.start), end = parseTime(k.end);
+      if (start == null || end == null) continue;
+      const dur = f.duration || end;
+      start = Math.max(0, Math.min(start, dur)); end = Math.max(0, Math.min(end, dur));
+      if (end - start < 3) continue;
+      if (end - start > 40) end = start + 40;
+      clips.push({ file: f.id, start, end, label: clean(k.label), setup: clean(k.setup) });
+    }
+    if (!clips.length) throw new Error('No footage clips came back. Try again in a moment.');
+    res.json({ result: { title: clean(out.title), hook: clean(out.hook), intro: clean(out.intro), outro: clean(out.outro), clips, notes: ((out && out.notes) || []).map(clean).filter(Boolean) } });
+  } catch (e) { res.status(500).json({ error: e.code === 'BLOCKED' ? 'Gemini refused this request (its safety filter). Try again, or shorten the case notes.' : e.message }); }
+});
+
 // ---------- Post details for a Short: titles, a description and hashtags ----------
 router.post('/case/short-post', async (req, res) => {
   try {
-    const { title, context, short } = req.body || {};
+    const { title, context, short, platform } = req.body || {};
     const x = short || {};
+    const tiktok = platform === 'tiktok';
     const prompt = `${STYLE}
 
-You write the post details for a vertical Short (YouTube Shorts, Instagram Reels, TikTok) cut from real police footage of a true crime case, for the channel "Crime and Psyche".
+You write the post details for a vertical ${tiktok ? 'TikTok that tells a whole true crime case in about two minutes' : 'Short (YouTube Shorts, Instagram Reels)'}, made from real police footage, for the channel "Crime and Psyche".
 
 CASE: ${title || ''}
 CASE CONTEXT (written by the creator, trust it):
 """${String(context || '').slice(0, 12000)}"""
 
 THE SHORT: "${x.title || ''}"
-The creator's intro: ${x.intro || '(none)'}
+The creator's intro: ${x.intro || '(none)'}${x.middle ? `\nThe creator's narration between the clips: ${String(x.middle).slice(0, 3000)}` : ''}
 The creator's ending: ${x.outro || '(none)'}
 What is said in the clip:
 ${String(x.transcript || '').slice(0, 2500)}
 
 Write:
 1. "titles": 3 different title options, each under 70 characters. Clear and intriguing, built on the key person's name or the place where it fits. Serious and victim-centered, never clickbait, never gory, no ALL CAPS, no emojis, no em dashes.
-2. "description": 1 or 2 short sentences (under 220 characters) that name the key people and the place and month and year for search, and say what the viewer is about to see. Do NOT reveal what happened in the end, the outcome, the verdict or the sentence. Say "police say" or "alleged" where something is not proven. Then a line: "Watch the full case on Crime and Psyche."
-3. "hashtags": 6 to 8 hashtags without the # sign, lowercase, no spaces: always "truecrime" and "shorts", then the key names, the city or state, and fitting topic tags (for example "bodycam", "interrogation", "911call"). Never hashtags that mock or sensationalize the victim.
+2. "description": 1 or 2 short sentences (under 220 characters) that name the key people and the place and month and year for search, and say what the viewer is about to see. Do NOT reveal what happened in the end, the outcome, the verdict or the sentence. Say "police say" or "alleged" where something is not proven. ${tiktok ? 'Do not send people to YouTube or anywhere else: the video is complete on its own.' : 'Then a line: "Watch the full case on Crime and Psyche."'}
+3. "hashtags": 6 to 8 hashtags without the # sign, lowercase, no spaces: always ${tiktok ? '"truecrime" and "truecrimetiktok"' : '"truecrime" and "shorts"'}, then the key names, the city or state, and fitting topic tags (for example "bodycam", "interrogation", "911call"). Never hashtags that mock or sensationalize the victim.
 Never use the word "fascinating".
 
 Return JSON: { "titles": ["...", "...", "..."], "description": "...", "hashtags": ["...", "..."] }`;

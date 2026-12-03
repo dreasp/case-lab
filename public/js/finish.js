@@ -208,6 +208,10 @@ export function renderFinish() {
   const m = matchParts(c);
   $('finShortBar').classList.toggle('hidden', !c.isShort);
   if (c.isShort) $('finShortTitle').textContent = c.title;
+  if (!$('finNarrHow').dataset.long) $('finNarrHow').dataset.long = $('finNarrHow').textContent;
+  $('finNarrHow').textContent = c.isShort
+    ? `On the Shorts tab, click "${c.short && c.short.platform === 'tiktok' ? 'Copy the full script' : 'Copy both to record'}" and paste it into ElevenLabs as one script (or record it yourself). Upload the audio here: the app finds where each narration part starts and ends. You can listen to each part and nudge its start or end.`
+    : $('finNarrHow').dataset.long;
   $('finAspect').disabled = !!c.isShort;
   if (c.isShort) $('finAspect').value = '9:16';
   $('finFrameRow').classList.toggle('hidden', !c.isShort);

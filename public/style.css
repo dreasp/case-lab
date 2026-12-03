@@ -568,3 +568,21 @@ input[type=range] { padding: 0; accent-color: var(--gold); }
 /* undo / redo message */
 .undo-toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 12px); background: #222; color: #fff; padding: 8px 16px; border-radius: 8px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; z-index: 10000; box-shadow: 0 4px 16px rgba(0,0,0,.3); }
 .undo-toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* YouTube Short / TikTok labels and the TikTok script parts */
+.short-pf { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+.short-pf.yt { background: rgba(255, 70, 70, .15); color: #ff8a8a; }
+.short-pf.tt { background: rgba(37, 244, 238, .13); color: #5ff3ee; }
+.short-card.tiktok { border-left: 3px solid #25f4ee; }
+.sc-setup { display: block; margin: 10px 0 4px; }
+.sc-setup textarea { width: 100%; }
+.scripts-dialog { width: min(860px, calc(100vw - 32px)); overflow: auto; }
+.scripts-dialog h3 { margin: 0 0 4px; }
+.scripts-body { display: grid; gap: 18px; margin-top: 14px; }
+.script-card { border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: grid; gap: 10px; }
+.script-card label { display: grid; gap: 4px; }
+.script-card textarea, .script-card input { width: 100%; box-sizing: border-box; }
+.script-card textarea { line-height: 1.5; }
+.script-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.script-head [data-words] { margin-left: auto; }
+.scripts-dialog .swap-head { align-items: flex-start; }

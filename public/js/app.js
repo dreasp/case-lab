@@ -152,6 +152,84 @@ setupDrop('scriptDrop', 'scriptFile', 'scriptName', f => {
 });
 function checkImport() { $('importBtn').disabled = !(audioFile && scriptFile); }
 
+// ---------- Short and TikTok scripts from this project's script ----------
+// Saved on the project as project.shortScripts = { youtube: { hook, script }, tiktok: { hook, script } }
+const SCRIPT_KINDS = [
+  ['youtube', 'YouTube Short', '40 to 55 seconds. A teaser that ends by sending viewers to the full video.'],
+  ['tiktok', 'TikTok', 'About 2 minutes. The whole case, start to finish, including how it ended.'],
+];
+const wordsOf = t => String(t || '').split(/\s+/).filter(Boolean).length;
+function renderScripts() {
+  const ss = project.shortScripts;
+  $('scriptsWrite').textContent = ss ? 'Write them again' : 'Write the scripts';
+  $('scriptsBody').innerHTML = !ss ? '' : SCRIPT_KINDS.map(([k, name, about]) => {
+    const x = ss[k] || {};
+    const w = wordsOf(x.script);
+    return `<section class="script-card" data-kind="${k}">
+      <div class="script-head"><span class="short-pf ${k === 'tiktok' ? 'tt' : 'yt'}">${name}</span><span class="muted small-text">${about}</span>
+        <span class="mono small-text" data-words>${w} words · about ${fmt(w / 2.6)}</span></div>
+      <label class="small-text">On-screen hook (first seconds)<input data-ss="hook" value="${esc(x.hook || '')}"></label>
+      <label class="small-text">Script to record<textarea data-ss="script" rows="${k === 'tiktok' ? 14 : 7}">${esc(x.script || '')}</textarea></label>
+      <div class="case-actions">
+        <button class="btn small" data-ssa="copy" type="button">Copy the script</button>
+        <button class="btn small ghost" data-ssa="start" type="button">Start a 9:16 project with this script</button>
+      </div>
+    </section>`;
+  }).join('');
+}
+$('shortScriptsBtn').addEventListener('click', () => { if (!project) return; renderScripts(); $('scriptsDialog').showModal(); });
+$('scriptsClose').addEventListener('click', () => $('scriptsDialog').close());
+$('scriptsWrite').addEventListener('click', async () => {
+  if (!project) return;
+  if (project.shortScripts && !confirm('Write new scripts? Your current ones (and your edits) are replaced.')) return;
+  const b = $('scriptsWrite');
+  b.disabled = true; $('scriptsStatus').textContent = 'Writing… about 20 seconds.';
+  try {
+    const script = (project.paragraphs || []).join('\n\n') || project.sentences.map(s => s.text).join(' ');
+    const r = await api('short-scripts', { title: project.title, script });
+    project.shortScripts = { youtube: r.youtube, tiktok: r.tiktok };
+    await save();
+    renderScripts();
+    $('scriptsStatus').textContent = '';
+  } catch (e) { $('scriptsStatus').textContent = ''; alert('Writing the scripts failed: ' + e.message); }
+  finally { b.disabled = false; }
+});
+$('scriptsBody').addEventListener('input', e => {
+  const card = e.target.closest('[data-kind]');
+  const f = e.target.dataset.ss;
+  if (!card || !f || !project.shortScripts) return;
+  const x = project.shortScripts[card.dataset.kind] = project.shortScripts[card.dataset.kind] || {};
+  x[f] = e.target.value;
+  if (f === 'script') { const w = wordsOf(x.script); card.querySelector('[data-words]').textContent = `${w} words · about ${fmt(w / 2.6)}`; }
+  clearTimeout(renderScripts.t); renderScripts.t = setTimeout(save, 600);
+});
+$('scriptsBody').addEventListener('click', async e => {
+  const b = e.target.closest('[data-ssa]');
+  const card = b && b.closest('[data-kind]');
+  if (!card || !project.shortScripts) return;
+  const kind = card.dataset.kind;
+  const x = project.shortScripts[kind] || {};
+  if (b.dataset.ssa === 'copy') {
+    try { await navigator.clipboard.writeText(x.script || ''); b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy the script'; }, 1500); } catch (err) { alert(x.script || ''); }
+    return;
+  }
+  // a new 9:16 project with this script filled in: she only adds the narration she recorded
+  const title = `${project.title} (${kind === 'tiktok' ? 'TikTok' : 'Short'})`;
+  $('scriptsDialog').close();
+  renderer.stop();
+  project = null;
+  showImport();
+  refreshProjects();
+  $('titleInput').value = title;
+  $('formatInput').value = '9:16';
+  scriptFile = new File([x.script || ''], `${title}.txt`, { type: 'text/plain' });
+  $('scriptName').textContent = 'Script filled in from the ' + (kind === 'tiktok' ? 'TikTok' : 'YouTube Short') + ' script';
+  $('scriptDrop').classList.add('filled');
+  checkImport();
+  $('importStatus').textContent = 'Now add the narration you recorded in ElevenLabs, then import.';
+});
+
+
 $('importBtn').addEventListener('click', async () => {
   const status = $('importStatus');
   $('importBtn').disabled = true;

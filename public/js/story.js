@@ -22,7 +22,7 @@ const parseT = v => {
 const newId = () => Math.random().toString(36).slice(2, 10);
 const narrSecs = t => Math.max(2, String(t || '').split(/\s+/).filter(Boolean).length / WPS);
 const segSecs = s => s.type === 'clip' ? Math.max(0, s.end - s.start) : narrSecs(s.text);
-const label = f => f ? (f.path || f.name) : 'missing file';
+export const label = f => f ? (f.path || f.name) : 'missing file';
 
 // ---------- whole sentences ----------
 // Moves a clip's start back to where the sentence begins and its end to where it finishes, using
@@ -118,7 +118,7 @@ function story(c) {
   return c.story;
 }
 
-const usableFiles = c => c.files.filter(f => f.analysis && !f.skipResearch && (f.type === 'video' || f.type === 'audio'));
+export const usableFiles = c => c.files.filter(f => f.analysis && !f.skipResearch && (f.type === 'video' || f.type === 'audio'));
 
 // ---------- build ----------
 async function build() {
@@ -162,7 +162,7 @@ async function build() {
 }
 
 // Moves clip edges to the start/end of the transcript line they fall in, so nobody is cut off mid-sentence
-function snap(f, seg) {
+export function snap(f, seg) {
   const utt = (f && f.transcript && f.transcript.utterances) || [];
   const dur = (f && f.duration) || seg.end;
   const inA = utt.find(u => u.s < seg.start && seg.start < u.e && seg.start - u.s <= 10);

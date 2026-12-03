@@ -11,7 +11,8 @@ const busy = new Set();     // shorts whose details are being written
 
 const NAMES = { youtube: 'YouTube', instagram: 'Instagram', tiktok: 'TikTok' };
 const PFS = ['youtube', 'instagram', 'tiktok'];
-const DEF_TO = { youtube: true, instagram: true, tiktok: true };
+// YouTube Shorts (teasers for the long video) go to YouTube and Instagram; TikToks (the whole case) go to TikTok
+const defTo = sh => (sh && sh.platform === 'tiktok' ? { youtube: false, instagram: false, tiktok: true } : { youtube: true, instagram: true, tiktok: false });
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const when = t => {
   const d = new Date(t);
@@ -79,9 +80,9 @@ export function postHtml(c, sh) {
   const mine = postsFor === c.id ? posts.filter(x => x.short === sh.id) : [];
   const conn = pf => status && status[pf] && status[pf].connected;
   const anyConn = PFS.some(conn);
-  const pick = sh.postTo || DEF_TO;
+  const pick = { ...defTo(sh), ...(sh.postTo || {}) };
   const badge = mine.length ? ` · ${mine.filter(x => x.status === 'posted').length} posted, ${mine.filter(x => /scheduled/.test(x.status)).length} scheduled` : '';
-  return `<details class="seg-vis short-post" data-post="${sh.id}" ${sh.postOpen ? 'open' : ''}><summary>Post it (YouTube, Instagram, TikTok)${badge}</summary>
+  return `<details class="seg-vis short-post" data-post="${sh.id}" ${sh.postOpen ? 'open' : ''}><summary>Post it (${sh.platform === 'tiktok' ? 'TikTok' : 'YouTube, Instagram'})${badge}</summary>
     <div class="sp-body">
       <div class="small-text ${v ? '' : 'muted'}">${v
         ? `Exported video ready (${X.fmtH(v.duration || 0)}, ${when(v.at)}). <button class="btn ghost small" data-sp="download" type="button">Download</button>`
@@ -89,7 +90,7 @@ export function postHtml(c, sh) {
       <div class="sp-row"><button class="btn small" data-sp="write" type="button" ${busy.has(sh.id) ? 'disabled' : ''}>${busy.has(sh.id) ? 'Writing…' : p.titles ? 'Write new post details' : 'Write post details'}</button>
         <span class="muted small-text">Gemini writes 3 titles, a description and hashtags (well under 1 cent). You can edit them.</span></div>
       ${(p.titles || []).length ? `<div class="sp-titles small-text">${p.titles.map((t, i) => `<label><input type="radio" name="spt-${sh.id}" data-sp="title" data-i="${i}" ${t === p.title ? 'checked' : ''}> ${X.esc(t)}</label>`).join('')}</div>` : ''}
-      <label class="small-text">Title (YouTube)<input data-pf="title" maxlength="100" value="${X.esc(p.title || '')}"></label>
+      <label class="small-text">${sh.platform === 'tiktok' ? 'Title (for your list here; TikTok only uses the caption)' : 'Title (YouTube)'}<input data-pf="title" maxlength="100" value="${X.esc(p.title || '')}"></label>
       <label class="small-text">Description<textarea data-pf="description" rows="3">${X.esc(p.description || '')}</textarea></label>
       <label class="small-text">Hashtags (separated by spaces)<input data-pf="hashtags" value="${X.esc(hashtags(p))}"></label>
       <div class="sp-row"><button class="btn ghost small" data-sp="copy" type="button">Copy caption (description and hashtags)</button></div>
@@ -135,7 +136,7 @@ export function wireSocialList(list, shortById) {
     const k = e.target.dataset.sp;
     if (!sh || !k) return;
     if (k === 'title') { sh.post.title = sh.post.titles[+e.target.dataset.i]; }
-    else if (k === 'to') { sh.postTo = { ...(sh.postTo || DEF_TO), [e.target.dataset.pf]: e.target.checked }; }
+    else if (k === 'to') { sh.postTo = { ...defTo(sh), ...(sh.postTo || {}), [e.target.dataset.pf]: e.target.checked }; }
     else if (k === 'now') sh.postAt = '';
     else if (k === 'later' || k === 'at') {
       const input = e.target.closest('[data-post]').querySelector('[data-sp="at"]');
@@ -183,7 +184,7 @@ async function writeDetails(c, sh) {
   busy.add(sh.id); X.rerender();
   try {
     const transcript = X.clipsText(sh);
-    const r = await X.api('case/short-post', { title: c.title, context: X.contextText(c), short: { title: sh.title, intro: sh.intro, outro: sh.outro, transcript } });
+    const r = await X.api('case/short-post', { title: c.title, context: X.contextText(c), platform: sh.platform === 'tiktok' ? 'tiktok' : 'youtube', short: { title: sh.title, intro: sh.intro, outro: sh.outro, middle: sh.platform === 'tiktok' ? sh.clips.map(k => (k.setup || '').trim()).filter(Boolean).join(' ') : '', transcript } });
     if (!r.titles || !r.titles.length) throw new Error('Nothing came back. Try again in a moment.');
     sh.post = { titles: r.titles, title: r.titles[0], description: r.description, hashtags: r.hashtags };
     sh.postOpen = true;
@@ -195,7 +196,7 @@ async function writeDetails(c, sh) {
 
 async function post(c, sh, b) {
   const p = sh.post || {};
-  const to = PFS.filter(pf => status && status[pf] && status[pf].connected && (sh.postTo || DEF_TO)[pf] !== false);
+  const to = PFS.filter(pf => status && status[pf] && status[pf].connected && ({ ...defTo(sh), ...(sh.postTo || {}) })[pf]);
   if (!to.length) return alert('Pick where to post it.');
   if (!(p.title || '').trim() && to.includes('youtube')) return alert('Add a title first (or click "Write post details").');
   if (!(p.description || '').trim()) return alert('Add a description first (or click "Write post details").');

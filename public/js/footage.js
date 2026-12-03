@@ -135,7 +135,12 @@ function shortView(c, sh) {
       const segs = [];
       if ((sh.startMedia || []).length) segs.push({ id: sh.id + 's', type: 'media', media: sh.startMedia });
       if (intro) segs.push({ id: sh.id + 'n', type: 'narration', text: intro });
-      segs.push(...sh.clips);
+      // a TikTok has your narration before each clip
+      for (const k of sh.clips) {
+        const setup = (k.setup || '').trim();
+        if (setup) segs.push({ id: sh.id + 'k' + k.id, type: 'narration', text: setup });
+        segs.push(k);
+      }
       const outro = (sh.outro || '').trim();
       if (outro) segs.push({ id: sh.id + 'o', type: 'narration', text: outro });
       if ((sh.endMedia || []).length) segs.push({ id: sh.id + 'e', type: 'media', media: sh.endMedia });

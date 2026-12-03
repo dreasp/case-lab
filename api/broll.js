@@ -57,6 +57,40 @@ async function planGroup(title, script, group, out, withScript) {
 }
 
 // 1) Turn each sentence into stock-footage search terms
+// Short scripts from a long-form script: one for YouTube Shorts (a teaser that sends viewers to the
+// long video) and one for TikTok (the whole case, complete on its own).
+router.post('/short-scripts', async (req, res) => {
+  try {
+    const { title, script } = req.body || {};
+    const text = String(script || '').slice(0, 60000);
+    if (text.trim().length < 200) return res.status(400).json({ error: 'The script of this project is too short to make Shorts from.' });
+    const prompt = `You write narration scripts for the true crime channel "Crime and Psyche", which tells real cases with respect.
+
+Below is the script of the channel's long-form YouTube video "${title || ''}". From it, write two vertical-video scripts that the creator will record with an AI voice (ElevenLabs).
+
+THE LONG-FORM SCRIPT:
+"""${text}"""
+
+1. "youtube": a YouTube Short of 40 to 55 seconds (about 100 to 140 words). A teaser: open with a gripping, factual hook line, give just enough of the case to make people care (who, where, when, the turning point), build to the most intriguing open question, and stop before the outcome. End with one short line sending viewers to the full video, for example "The full story is on my channel."
+2. "tiktok": a TikTok of about 2 minutes (about 280 to 360 words) that tells the WHOLE case on its own, because TikTok viewers will not go to YouTube. Open with a gripping, factual hook line, then who the victim was, what happened, how police found out, the key evidence and turning points, and how it ended (charges, verdict, sentence with dates, or where it stands now). Close with one line that honors the victim or ends on a reflective note. Never tell viewers to go to YouTube or the channel for the rest.
+For each, also write "hook": on-screen text for the first seconds, under 60 characters.
+
+Rules for both:
+- Only use facts that are in the long-form script. Keep "alleged" and "police say" wherever the script uses them.
+- Victim-centered, factual and serious. Never gory or sensational: describe violence briefly and plainly, without graphic detail.
+- Full, flowing sentences written to be read aloud. Put each paragraph (2 to 4 sentences) on its own line, with an empty line between paragraphs.
+- Never use em dashes. Never use the word "fascinating". No headings, labels, stage directions or emojis in the scripts.
+
+Return JSON: { "youtube": { "hook": "...", "script": "..." }, "tiktok": { "hook": "...", "script": "..." } }`;
+    const out = await generateJSON([{ text: prompt }], { temperature: 0.6 });
+    const clean = t => String(t || '').replace(/\s*[—–]\s*/g, ', ').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+    const pick = x => ({ hook: clean(x && x.hook), script: clean(x && x.script) });
+    const result = { youtube: pick(out && out.youtube), tiktok: pick(out && out.tiktok) };
+    if (!result.youtube.script && !result.tiktok.script) throw new Error('Nothing came back. Try again in a moment.');
+    res.json(result);
+  } catch (e) { res.status(500).json({ error: e.code === 'BLOCKED' ? 'Gemini refused this script (its safety filter). Try again in a moment.' : e.message }); }
+});
+
 router.post('/plan', async (req, res) => {
   try {
     const { title = '', script = '', shots = [] } = req.body || {};
