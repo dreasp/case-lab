@@ -1309,9 +1309,15 @@ function wire() {
   initLines({ cur: () => cur, save, esc, fmtH, speakerMap, renameSpeaker, api, contextText, refreshUsage });
   initWords({ api, putFile: (k, b) => store.putFile(k, b), getFile: k => store.getFile(k) });
   initMedia({ esc, fileById, getLocalFile, signedUrls, putFile: (k, b) => store.putFile(k, b), putFileSafe: (k, b) => store.putFileSafe(k, b), getFile: k => store.getFile(k) });
-  initShorts({ cur: () => cur, save, esc, fmtH, fileById, blurredIn, openFaces, openShort, api, contextText, speakerMap, refreshUsage });
+  // the footage under each narration part of a Short: { partId: { f, a, b } }
+  const shortFootage = sh => {
+    const out = {};
+    for (const [fid, list] of Object.entries(footageRanges(shortView(cur, sh)))) for (const r of list) if (r.kind === 'narr') out[r.segId] = { f: fileById(fid), a: r.a, b: r.b };
+    return out;
+  };
+  initShorts({ cur: () => cur, save, esc, fmtH, fileById, blurredIn, openFaces, openShort, api, contextText, speakerMap, refreshUsage, shortFootage });
   initFinish({ cur: finishCur, leaveShort, ensureRead, save, api, esc, fmtH, fileById, getLocalFile, linkOriginal, signedUrls, speakerMap, checkAccess, requestAccess, refreshUsage, putFile: (k, b) => store.putFile(k, b), putFileSafe: (k, b) => store.putFileSafe(k, b), getFile: k => store.getFile(k) });
-  initFaces({ esc, fmtH, save, getLocalFile, signedUrls, footageRanges: f => (footageRanges(cur)[f.id] || []), onFacesChanged: () => { renderStory(); renderShorts(); } });
+  initFaces({ esc, fmtH, save, getLocalFile, signedUrls, footageRanges: f => [cur, ...(cur.shorts || []).map(sh => shortView(cur, sh))].flatMap(c => footageRanges(c)[f.id] || []), onFacesChanged: () => { renderStory(); renderShorts(); } });
   initStory({ cur: () => cur, contextText, save, api, esc, fmtH, fileById, getLocalFile, signedUrls, openViewer, speakerMap, refreshUsage, NATIVE_VIDEO });
   $('newCase').addEventListener('click', () => { if (running) return alert('Wait for the analysis to finish or press Stop first.'); showNew(); $('caseTitleInput').focus(); });
   const NEW_CTX = [['who', 'newWho'], ['files', 'newFiles'], ['dates', 'newDates'], ['outcome', 'newOutcome']];
